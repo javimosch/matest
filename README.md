@@ -29,9 +29,18 @@ callbacks; config keys `roots`, `testMatch`, `setupFilesAfterEnv`, `moduleNameMa
 **Not yet:** coverage (`--coverage` and thresholds), snapshots, jsdom, `projects`, and transforms other than
 node's own TypeScript type stripping. A project that relies on one of those keeps jest for it.
 
-## ~16× faster than jest at equal parallelism
+## ~10× faster than jest at equal parallelism
 
-200 JavaScript test files × 10 trivial tests, 4 workers, median of 3 runs on a shared 8-core Linux container (2026-12-08):
+v0.8.0 (jest drop-in runtime), 200 JavaScript test files × 10 trivial tests, median of 3 runs on a shared 10-core Linux VM (rbm4, 2026-12-08, one run; node startup alone 160 ms there):
+
+| Runner | Workers | Median |
+|---|---|---|
+| **matest** `run` (JS warm mode) | 4 | **352 ms** |
+| jest 30.5.2 | 4 | 3,521 ms |
+| jest 30.5.2 | default | 5,843 ms |
+| vitest 5.1.2 | default | 18,681 ms |
+
+Earlier, v0.7.0 (before the jest-compatible runtime) on a different shared 8-core container (CT 203):
 
 | Runner | Workers | Median |
 |---|---|---|
@@ -44,7 +53,7 @@ node's own TypeScript type stripping. A project that relies on one of those keep
 
 How: in warm mode, each job keeps one node process alive and runs each test file in a fresh `vm` context, which is jest's own isolation model. The `require` cache is cleared between files, and ESM files run in a worker thread. All 2,000 tests were verified to run, and a test broken on purpose was caught with its location.
 
-**Caveats.** These are trivial tests, so the win comes from removing per-file startup; on tests that do real work the ratio shrinks. These numbers predate the jest drop-in runtime (v0.8.0), which builds jest's full environment for every file and costs about 1.3–1.5× more per trivial file. This is one run on a shared host. Details and a reproduction recipe are in [docs/BENCH.md](docs/BENCH.md).
+**Caveats.** These are trivial tests, so the win comes from removing per-file startup; on tests that do real work the ratio shrinks. The v0.8.0 runtime builds jest's full environment for every file, about 1.3–1.5× the v0.7.0 cost per trivial file; the two tables come from different machines and are not comparable with each other. This is one run on a shared host. Details and a reproduction recipe are in [docs/BENCH.md](docs/BENCH.md).
 
 **Status: v0.8.0, experimental.** It has MFL, C, JS (jest drop-in) and PHP adapters; local, cell and colony executors; `--shard`; an opt-in cache; and `watch`. See [docs/ROADMAP.md](docs/ROADMAP.md).
 

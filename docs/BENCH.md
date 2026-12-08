@@ -102,3 +102,9 @@ What it costs and what it does not prove:
   per-file cost pays for those.
 - A failed first attempt is recorded too: one `worker_thread` per file (v0.7.0-dev)
   was *slower* than a process per file (1.77 s vs 1.61 s).
+
+## v0.8.0 (jest drop-in runtime) — rbm4, 2026-12-08
+
+Same corpus and command (`bench/bench.py --only js`), on rbm4 (shared 10-core VM, node 22.23.5; bare node startup 160 ms; load ≈ 2 at the start). One run, median of 3:
+matest warm 4 jobs 352 ms · jest 30.5.2 --maxWorkers=4 3,521 ms · matest cold 4 jobs 7,559 ms · matest warm 8 jobs 730 ms · jest default 5,843 ms · vitest 5.1.2 18,681 ms.
+Not comparable with the CT 203 table above (different machine). On the same machine, interleaved A/B runs put v0.8.0 at about 1.3–1.5× v0.7.0 per trivial file: the cost of jest's per-file environment.

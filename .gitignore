@@ -1,3 +1,5 @@
 /matest
 /matest.mfl
 /.matest/
+/matest-v*
+SHA256SUMS.txt

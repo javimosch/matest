@@ -26,9 +26,11 @@ Shipped: `--shard i/n`; opt-in conservative cache (`--cache`); bench harness
 0.3 ms/file, cell isolation ≈ 3 ms/file, warm cache 158 ms vs 3 s.
 Honest limit: no like-for-like win over jest/vitest is claimed; that needs the JS adapter (M4).
 
-## M3 — colony executor — v0.4.0
-Verify a run-to-completion pod kind in colony; shard one run across nodes;
-local vs cluster results must be identical.
+## M3 — colony executor — **v0.4.0**
+`--executor colony --shards N`: one colony job per shard (a job's ~3 s scheduling
+latency, measured in a spike, rules out a pod per file); results merged from job
+logs; `conformance/colony.sh` proves a colony run reports the same tests as a local run.
+Precondition: the repo at the same path on every node (shared mount); no repo sync yet.
 
 ## M4 — JS adapter — v0.5.0
 ESM, Jest-compatible core, warm worker mode; benchmarked against Vitest on the M2 corpus.

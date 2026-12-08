@@ -1,6 +1,6 @@
 // matest — language-agnostic, agent-first test orchestrator. See docs/ and PROTOCOL.md.
 
-func matest_version() { return "0.3.0" }
+func matest_version() { return "0.4.0" }
 
 func fix(s) { return replace(s, "\"etype\":", "\"type\":") }
 
@@ -28,7 +28,7 @@ func has_flag(a, name) {
 func positionals(a) {
     out := []string{}
     valued := make(map[string]bool)
-    for _, k := range []string{"--filter", "--seed", "--jobs", "--timeout-ms", "--config", "--executor", "--kind", "--context", "--shard"} { valued[k] = true }
+    for _, k := range []string{"--filter", "--seed", "--jobs", "--timeout-ms", "--config", "--executor", "--kind", "--context", "--shard", "--shards", "--deadline-ms"} { valued[k] = true }
     i := 1
     while i < len(a) {
         x := a[i]
@@ -95,7 +95,11 @@ func cmd_run(a) {
     c := load_config(a)
     ex := flag_val(a, "--executor")
     if ex == "" { ex = "local" }
-    if ex != "local" && ex != "cell" { fail_exit(80, "invalid_arguments", "executor " + ex + " is not available in this build (local, cell)", []string{"matest run --executor local"}, false) }
+    if ex == "colony" {
+        colony_run(a, c)
+        return
+    }
+    if ex != "local" && ex != "cell" { fail_exit(80, "invalid_arguments", "executor " + ex + " is not available in this build (local, cell, colony)", []string{"matest run --executor local"}, false) }
     filt := flag_val(a, "--filter")
     seed := parse_int(flag_val(a, "--seed"))
     if flag_val(a, "--seed") == "" { seed = now_ms() % 1000000 }

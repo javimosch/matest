@@ -1,0 +1,116 @@
+// colony — `--executor colony`: one colony job per SHARD (not per file).
+// A colony job costs ~3 s of scheduling latency (heartbeat tick), so a pod per file
+// would be slower than the work; a pod per shard pays it once. Each job is a cell
+// jail on a node running `matest run --shard i/N --executor local` over the repo.
+// Precondition: the repo path is the same on every node (shared mount); see PROTOCOL B5.
+
+type CJob struct { name string  kind string  cmd []string  binds []string  env []string  backoff_limit int }
+type CInst struct { name string  state string  exit_code int }
+
+func colony_fail(msg) {
+    fail_exit(100, "executor_unavailable", msg, []string{"export COLONY_SERVER=http://host:7470 COLONY_TOKEN=...", "see PROTOCOL.md B5"}, true)
+}
+
+func colony_run(a, c) {
+    if env("COLONY_SERVER") == "" { colony_fail("COLONY_SERVER is not set") }
+    cc, co, ce := exec("command -v colony")
+    if cc != 0 { colony_fail("colony is not on PATH") }
+    shards := parse_int(flag_val(a, "--shards"))
+    if shards <= 0 { shards = 2 }
+    deadline := parse_int(flag_val(a, "--deadline-ms"))
+    if deadline <= 0 { deadline = 300000 }
+    seed := parse_int(flag_val(a, "--seed"))
+    if flag_val(a, "--seed") == "" { seed = now_ms() % 1000000 }
+    t0 := now_ms()
+    // stage matest + machin where the jail can see them (single-component dest /mt)
+    mkdir(".matest")
+    mkdir(".matest/run")
+    stage := env("PWD") + "/.matest/run/stage"
+    mkdir(stage)
+    sc, so, se := exec("readlink -f " + sh_q(args()[0]))
+    selfp := trim(so)
+    xc, xo, xe := exec("cp " + sh_q(selfp) + " " + sh_q(stage + "/matest"))
+    if xc != 0 { fail_exit(110, "internal", "cannot stage matest: " + xe, []string{}, false) }
+    mc, mo, me := exec("command -v machin")
+    mach := env("MACHIN")
+    if mach == "" { mach = trim(mo) }
+    if mach != "" { mcc, mco, mce := exec("cp " + sh_q(mach) + " " + sh_q(stage + "/machin")) }
+    rid := substr(sha256(str(t0) + str(seed)), 0, 8)
+    names := []string{}
+    i := 1
+    while i <= shards {
+        nm := "mt-" + rid + "-" + str(i)
+        inner := "PATH=/usr/local/bin:/usr/bin:/bin:/mt; export PATH; cd /work && exec /mt/matest run --shard " + str(i) + "/" + str(shards) + " --executor local --seed " + str(seed)
+        flt := flag_val(a, "--filter")
+        if flt != "" { inner = inner + " --filter " + sh_q(flt) }
+        job := CJob{nm, "job", []string{"/bin/sh", "-c", inner}, []string{env("PWD") + ":/work:rw", stage + ":/mt:ro"}, []string{"MACHIN=/mt/machin"}, 0}
+        jf := ".matest/run/" + nm + ".json"
+        write_file(jf, json(job))
+        ac, ao, ae := exec("colony apply -f " + sh_q(jf))
+        if ac != 0 {
+            rc, ro, re := exec("rm -rf .matest/run")
+            colony_fail("colony apply failed: " + tail_str(ao + ae, 300))
+        }
+        names = append(names, nm)
+        i = i + 1
+    }
+    // wait for every job to reach Succeeded or Failed
+    pending := len(names)
+    while pending > 0 && now_ms() - t0 < deadline {
+        gc, go_, ge := exec("colony get")
+        insts := parse(go_, []CInst{})
+        pending = 0
+        for _, nm := range names {
+            done := false
+            for _, ins := range insts {
+                if ins.name == nm + "-0" && (ins.state == "Succeeded" || ins.state == "Failed") { done = true }
+            }
+            if !done { pending = pending + 1 }
+        }
+        if pending > 0 { sleep(1000) }
+    }
+    timed_out := pending > 0
+    // collect and merge
+    s := Summary{0, 0, 0, 0, 0, 0, 0, 0, 0}
+    frs := []FileRes{}
+    tests := []TestRes{}
+    ok := true
+    for k, nm := range names {
+        lc, lo, le := exec("colony logs " + nm + "-0")
+        got := false
+        for _, line := range split(lo, "\n") {
+            if has_prefix(line, "{\"ok\":") && contains(line, "\"tool\":\"matest\"") {
+                r := parse(line, Result{})
+                got = true
+                if !r.ok { ok = false }
+                for _, f := range r.files { frs = append(frs, f) }
+                for _, t := range r.tests { tests = append(tests, t) }
+                s.files = s.files + r.summary.files
+                s.tests = s.tests + r.summary.tests
+                s.passed = s.passed + r.summary.passed
+                s.failed = s.failed + r.summary.failed
+                s.errored = s.errored + r.summary.errored
+                s.skipped = s.skipped + r.summary.skipped
+                s.cached = s.cached + r.summary.cached
+            }
+        }
+        if !got {
+            ok = false
+            s.errored = s.errored + 1
+            why := "shard produced no result document"
+            if timed_out { why = "deadline exceeded before the shard finished" }
+            tests = append(tests, TestRes{test_id("shard-" + str(k + 1), "<shard>"), "shard " + str(k + 1) + "/" + str(shards), "<shard>", "errored", 0, TErr{why + "; colony logs " + nm + "-0", "", "", "", "shard_lost"}, "colony logs " + nm + "-0"})
+        }
+        dc, dout, de := exec("colony delete " + nm)
+    }
+    rc2, ro2, re2 := exec("rm -rf .matest/run")
+    s.ms = now_ms() - t0
+    if timed_out && ok == true { ok = false }
+    r := Result{ok, "0.1", "matest", "r_" + rid, seed, "colony", s, frs, tests}
+    doc := fix(json(r))
+    save_last(doc)
+    println(doc)
+    eprintln("matest: " + str(s.passed) + " passed, " + str(s.failed) + " failed, " + str(s.errored) + " errored in " + str(s.ms) + " ms across " + str(shards) + " colony jobs")
+    if timed_out { exit(105) }
+    if !ok { exit(90) }
+}

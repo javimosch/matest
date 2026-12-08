@@ -276,7 +276,7 @@ works in every executor.
 |---|---|
 | `local` | direct child process |
 | `cell` | `cell run [--net none] [--bind-ro <repo>] [--bind-rw <scratch>] -- <adapter> run <file>`, one jail per file; the repo is mounted read-only, scratch is a fresh tmpfs, env is scrubbed to the baseline plus the `MATEST_*` variables and the suite's `env` |
-| `colony` | the same jail command expressed as a one-shot pod; the runner collects the framed stdout from pod logs. Requires a run-to-completion pod kind — **to be verified against colony, tracked as an open item** |
+| `colony` | **one colony job per shard, not per file** (a job costs ~3 s of heartbeat latency, measured; a pod per file would be slower than the work). `--shards N` (default 2) applies N `kind: job` pods, each a cell jail on some node running `matest run --shard i/N --executor local` with the repo bound at `/work` and matest/machin at `/mt`; matest polls `colony get`, reads each job's result document from `colony logs`, merges them (summing counts, concatenating `files`/`tests`) and deletes the jobs. A shard that yields no document becomes an `errored` test `<shard>` (`shard_lost`). Needs `COLONY_SERVER` (+`COLONY_TOKEN`) and the **repo at the same path on every node** (shared mount). Isolation is per shard (the jail is the pod; nested cell is not used). `--deadline-ms` exceeded → exit 105 |
 
 An executor failure to start (cell not on PATH, colony unreachable) is exit
 `100`, not a test failure.
@@ -306,7 +306,6 @@ A matest build conforms to this protocol iff:
 
 # Open items
 
-- Colony run-to-completion pod semantics (B5).
 - The MFL adapter bridge form (B6).
 - Whether `hello` should negotiate protocol versions or fail on mismatch
   (v0.1: fail, exit `110`).

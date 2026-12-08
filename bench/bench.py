@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""bench.py CORPUS [--reps 3] [--tools DIR] — wall-clock medians, one JSON doc on stdout.
+"""bench.py CORPUS [--reps 3] [--tools DIR] [--only js] — wall-clock medians, one JSON doc on stdout.
 Each scenario is capped at 60 s. Run on pve2 CT 203 only (see docs/BENCH.md)."""
 import json, os, statistics, subprocess, sys, time
 corpus = sys.argv[1]; reps = 3; tools = None
 a = sys.argv[2:]
 if "--reps" in a: reps = int(a[a.index("--reps") + 1])
+only = a[a.index("--only") + 1] if "--only" in a else None
 if "--tools" in a: tools = a[a.index("--tools") + 1]
 M = os.environ.get("MATEST", "matest")
 def run(cmd, cwd, env=None, cap=60):
@@ -20,11 +21,11 @@ def scen(name, cmd, cwd, env=None, pre=None):
     return {"scenario": name, "cmd": cmd, "median_ms": round(statistics.median(ms)), "runs_ms": [round(x) for x in ms], "exit": rc}
 out = []
 c, n, j = corpus + "/c", corpus + "/noop", corpus + "/js"
-out.append(scen("matest noop adapter, local (orchestrator overhead)", f"{M} run", n))
-out.append(scen("matest C adapter, local (cc compile + run)", f"{M} run", c))
-out.append(scen("matest C adapter, cell (one jail per file)", f"{M} run --executor cell", c))
-run(f"{M} run --cache", c)
-out.append(scen("matest C adapter, warm cache (--cache, nothing changed)", f"{M} run --cache", c))
+if only != "js": out.append(scen("matest noop adapter, local (orchestrator overhead)", f"{M} run", n))
+if only != "js": out.append(scen("matest C adapter, local (cc compile + run)", f"{M} run", c))
+if only != "js": out.append(scen("matest C adapter, cell (one jail per file)", f"{M} run --executor cell", c))
+if only != "js": run(f"{M} run --cache", c)
+if only != "js": out.append(scen("matest C adapter, warm cache (--cache, nothing changed)", f"{M} run --cache", c))
 if tools:
     env = {"PATH": f"{tools}/node/bin:{tools}/js/node_modules/.bin:" + os.environ["PATH"]}
     out.append(scen("matest JS adapter, local (node per file, 4 jobs)", f"{M} run", j, env))

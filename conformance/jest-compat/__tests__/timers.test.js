@@ -41,3 +41,8 @@ test('real timers again', async () => { await new Promise((r) => setTimeout(r, 5
 test('arrow body on the next line survives instrumentation', () => {
   expect(svc.multiline([['a', 'b'], ['a']], ['a', 'b'])).toEqual([['a', 'b']]);
 });
+describe('a fresh clock per useFakeTimers()', () => {
+  afterEach(() => jest.useRealTimers());
+  test('leaves a timer behind', () => { jest.useFakeTimers(); setInterval(() => {}, 1000); expect(jest.getTimerCount()).toBe(1); });
+  test('starts with no timers', () => { jest.useFakeTimers(); expect(jest.getTimerCount()).toBe(0); });
+});

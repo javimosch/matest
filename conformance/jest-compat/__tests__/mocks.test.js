@@ -79,3 +79,17 @@ test('relative virtual mock is shared by absolute path', () => {
   expect(require('../src/lib/missing/thing').v).toBe('virtual-relative');
   expect(require('../src/lib/uses-missing').v).toBe('virtual-relative');
 });
+jest.mock('../src/lib/missing/iso', () => ({ id: Math.random() }), { virtual: true });
+test('isolateModules reuses a mock built outside the isolation (jest falls back to the main mock registry)', () => {
+  const outer = require('../src/lib/missing/iso');
+  let inner;
+  jest.isolateModules(() => { inner = require('../src/lib/missing/iso'); });
+  expect(inner).toBe(outer);
+});
+jest.mock('../src/lib/cyc/a');
+test('automock of a module in a require cycle (jest seeds empty metadata)', () => {
+  const a = require('../src/lib/cyc/a');
+  expect(jest.isMockFunction(a.fromA)).toBe(true);
+  expect(a.fromA()).toBeUndefined();
+  expect(typeof a.b.fromB).toBe('function');
+});

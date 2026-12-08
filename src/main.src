@@ -1,6 +1,6 @@
 // matest — language-agnostic, agent-first test orchestrator. See docs/ and PROTOCOL.md.
 
-func matest_version() { return "0.13.0" }
+func matest_version() { return "0.14.0" }
 
 func fix(s) { return replace(s, "\"etype\":", "\"type\":") }
 
@@ -113,7 +113,7 @@ func jest_args(r) {
             o = append(o, "--seed")
             o = append(o, v)
         } else if k == "--coverage" || k == "--collectCoverage" {
-            if v != "false" { o = append(o, "--coverage") }
+            if v != "false" { o = append(o, "--coverage") } else { o = append(o, "--no-coverage") }
         } else if k == "--coverageDirectory" {
             o = append(o, "--coverage-dir")
             o = append(o, v)
@@ -180,6 +180,13 @@ func jest_config(cfile) {
         e["MATEST_JEST_CONFIG"] = cfile
         e["MATEST_JEST_PROJECT"] = str(pj.index)
         sus = append(sus, Suite{"jest:" + pj.name, "js", pj.files, []string{}, e, "", "", "", "", []string{}, ""})
+    }
+    if ji.collect_coverage {
+        k := 0
+        while k < len(sus) {
+            sus[k].env["MATEST_COLLECT_COVERAGE"] = "1"
+            k = k + 1
+        }
     }
     return Config{"0.1", sus, ji.timeout_ms, ji.jobs}
 }
@@ -249,6 +256,9 @@ func cmd_run(a) {
         k0 = k0 + 1
     }
     cov := has_flag(a, "--coverage")
+    // jest's collectCoverage: true in the config turns coverage on unless --coverage=false
+    for _, su := range c.suites { if su.env["MATEST_COLLECT_COVERAGE"] == "1" { cov = true } }
+    if has_flag(a, "--no-coverage") { cov = false }
     sdir := env("MATEST_SCRATCH")
     if sdir == "" { sdir = ".matest" }
     cov_dir := ""

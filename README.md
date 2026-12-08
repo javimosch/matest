@@ -58,7 +58,13 @@ jsdom window the way jest-environment-jsdom does, with the project's own jsdom a
 jest's `projects` (directory globs, config files, inline objects) run each project with its own config. Both were
 checked test by test against jest (`conformance/jest-jsdom.sh`, `conformance/jest-projects.sh`).
 
-**Not yet:** custom `transform`s (babel-jest, ts-jest, vue-jest: the gap for most frontend projects), the cobertura/teamcity coverage reporters, and transforms other
+**Transforms:** `transform`, `preset` (e.g. ts-jest), babel-jest, ts-jest, @vue/vue3-jest and any other transformer
+run through the project's own jest (its `jest-config` and `@jest/transform`), so they behave exactly as under
+jest, `jest.mock` hoisting included. Checked on a second private codebase, a Vue 3 + TypeScript frontend on jest 27
+with jsdom (433 test files): every test had the same outcome as under jest, and with coverage on, `lcov.info` and
+`cobertura-coverage.xml` were byte-identical to jest's (`conformance/jest-transform.sh`).
+
+**Not yet:** the teamcity coverage reporter, and transforms other
 than node's own TypeScript type stripping. A project that relies on one of those keeps jest for it.
 
 ## ~10× faster than jest at equal parallelism

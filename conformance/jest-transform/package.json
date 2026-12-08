@@ -1,0 +1,3 @@
+{ "name": "jest-transform-fixture", "private": true,
+  "jest": { "testEnvironment": "node", "moduleFileExtensions": ["js", "txt"],
+    "transform": { "\\.txt$": "<rootDir>/txt-transformer.js" }, "transformIgnorePatterns": ["/node_modules/", "ignored\\.txt$"] } }

@@ -70,16 +70,18 @@ async function normalizeJest(raw, from, root, inherited) {
     testURL: raw.testURL || null,
     maxWorkers: raw.maxWorkers, testEnvironment: raw.testEnvironment || 'node',
     fakeTimers: raw.fakeTimers || (raw.timers === 'fake' || raw.timers === 'modern' ? { enableGlobally: true } : {}),
+    rawTransform: raw.transform, preset: raw.preset || null,
     hoist: !(raw.transform && typeof raw.transform === 'object' && !Object.values(raw.transform).some((t) => /babel-jest/.test([].concat(t)[0]))),
-    projects: raw.projects || null, preset: raw.preset || null, globals: raw.globals || {},
+    projects: raw.projects || null, globals: raw.globals || {},
     collectCoverageFrom: raw.collectCoverageFrom || null,
+    collectCoverage: !!raw.collectCoverage,
     coveragePathIgnorePatterns: (raw.coveragePathIgnorePatterns || ['/node_modules/']).map(rd),
     coverageThreshold: raw.coverageThreshold || null,
     coverageDirectory: abs(raw.coverageDirectory || 'coverage'),
     coverageProvider: raw.coverageProvider || 'babel',
     coverageReporters: raw.coverageReporters || null,
     snapshotSerializers: (raw.snapshotSerializers || []).map(rd),
-    unsupported: ['projects', 'preset', 'globalSetup', 'globalTeardown', 'testRunner'].filter((k) => raw[k] && raw[k].length !== 0),
+    unsupported: ['projects', 'globalSetup', 'globalTeardown', 'testRunner'].filter((k) => raw[k] && raw[k].length !== 0),
   };
   if (!/^(node|jsdom)$|jest-environment-(node|jsdom)/.test(c.testEnvironment)) c.unsupported.push('testEnvironment=' + c.testEnvironment);
   c.displayName = typeof raw.displayName === 'string' ? raw.displayName : raw.displayName && raw.displayName.name;
@@ -186,7 +188,7 @@ function makeClock(ctxDate) {
   ck.advance = (ms) => { const end = ck.now + Math.max(0, ms); let n = 0, t; while ((t = next(end))) { if (++n > ck.limit) throw new Error('Aborting after running ' + ck.limit + ' timers'); fire(t); } ck.now = end; };
   const yieldReal = () => new Promise((r) => REAL.setImmediate(r));
   ck.advanceAsync = async (ms) => { const end = ck.now + Math.max(0, ms); let n = 0, t; await yieldReal(); while ((t = next(end))) { if (++n > ck.limit) throw new Error('Aborting after running ' + ck.limit + ' timers'); fire(t); await yieldReal(); } ck.now = end; };
-  ck.runAll = () => { let n = 0, t; ck.runTicks(); while ((t = next(Infinity))) { if (++n > ck.limit) throw new Error('Aborting after running ' + ck.limit + ' timers, assuming an infinite loop!'); fire(t); ck.runTicks(); } };
+  ck.runAll = () => { let n = 0, t; ck.runTicks(); while ((t = next(Infinity))) { if (++n > ck.limit) throw new Error('Aborting after running ' + ck.limit + ' timers, assuming an infinite loop! Last timer: ' + t.type + ' ' + t.ms + 'ms ' + String(t.cb).replace(/\s+/g, ' ').slice(0, 160)); fire(t); ck.runTicks(); } };
   ck.runAllAsync = async () => { let n = 0, t; await yieldReal(); while ((t = next(Infinity))) { if (++n > ck.limit) throw new Error('Aborting after running ' + ck.limit + ' timers, assuming an infinite loop!'); fire(t); await yieldReal(); } };
   ck.runPending = () => { const ids = new Set(ck.timers.keys()); const end = Math.max(ck.now, ...[...ck.timers.values()].map((t) => t.at)); let t; while ((t = next(end)) && ids.has(t.id)) { ids.delete(t.id); fire(t); } };
   ck.runPendingAsync = async () => { const ids = new Set(ck.timers.keys()); const end = Math.max(ck.now, ...[...ck.timers.values()].map((t) => t.at)); let t; await yieldReal(); while ((t = next(end)) && ids.has(t.id)) { ids.delete(t.id); fire(t); await yieldReal(); } };
@@ -724,7 +726,9 @@ function makeApi(file, cfg, ctxGlobal) {
   function useFake(opts = {}) {
     if (st.fakeOn) useReal();
     const dnf = new Set(opts.doNotFake || []);
-    if (!st.clock) st.clock = makeClock(ctxGlobal.Date);
+    // modern fake timers (jest's default): every useFakeTimers() installs a fresh clock, dropping old timers
+    const legacy = opts === 'legacy' || opts.legacyFakeTimers;
+    if (!st.clock || !legacy) st.clock = makeClock(ctxGlobal.Date);
     const ck = st.clock;
     if (opts.now !== undefined) ck.now = typeof opts.now === 'number' ? opts.now : +opts.now;
     if (opts.timerLimit) ck.limit = opts.timerLimit;
@@ -753,7 +757,7 @@ function makeApi(file, cfg, ctxGlobal) {
     resetAllMocks() { for (const m of st.mocks) m.mockReset(); return this; },
     restoreAllMocks() { for (const m of st.spies) { if (m._restore) m._restore(); } st.spies = new Set(); return this; },
     replaceProperty(o, k, v) { const d = Object.getOwnPropertyDescriptor(o, k); const prev = o[k]; o[k] = v; const r = { replaceValue(n) { o[k] = n; return r; }, restore() { if (d) Object.defineProperty(o, k, d); else delete o[k]; } }; st.spies.add({ _restore: r.restore }); return r; },
-    useFakeTimers(o) { useFake(o && typeof o === 'object' ? o : {}); return this; },
+    useFakeTimers(o) { useFake(o && typeof o === 'object' ? o : o === 'legacy' ? { legacyFakeTimers: true } : {}); return this; },
     useRealTimers() { useReal(); return this; },
     advanceTimersByTime(ms) { if (needFake('advanceTimersByTime')) st.clock.advance(ms); },
     advanceTimersByTimeAsync: async (ms) => { if (needFake('advanceTimersByTimeAsync')) await st.clock.advanceAsync(ms); },
@@ -856,7 +860,20 @@ function makeRuntime(cfg, ctx, api, testFile, conditions) {
   let automockAll = !!(cfg && cfg.automock);
   const ctxJSON = vm.runInContext('JSON', ctx);
   const CJS = ['.js', '.cjs', '.json', '.node', '.ts', '.cts', '.jsx', '.tsx', '.mjs', '.mts'];
-  const nodeResolve = (from, name) => createRequire(from).resolve(name);
+  // jest-resolve tries the path, then each moduleFileExtensions suffix, then <dir>/index.<ext>
+  const withExts = (base) => {
+    const exts = JT ? JT.exts : null;
+    if (!exts) return null;
+    const isFile = (p) => { try { return statSync(p).isFile(); } catch { return false; } };
+    if (isFile(base)) return base;
+    for (const e of exts) if (isFile(base + '.' + e)) return base + '.' + e;
+    for (const e of exts) if (isFile(join(base, 'index.' + e))) return join(base, 'index.' + e);
+    return null;
+  };
+  const nodeResolve = (from, name) => {
+    if (JT && (name.startsWith('.') || name.startsWith('/'))) { const r = withExts(resolve(dirname(from), name)); if (r) return r; }
+    return createRequire(from).resolve(name);
+  };
   function mapName(name) {
     if (!cfg) return null;
     for (const [re, targets] of cfg.moduleNameMapper) {
@@ -865,6 +882,7 @@ function makeRuntime(cfg, ctx, api, testFile, conditions) {
       for (const t of targets) {
         const mapped = t.replace(/\$(\d+)/g, (_, d) => m[+d] || '');
         try { return nodeResolve(join(cfg.rootDir, 'x.js'), mapped); } catch {}
+        { const r = withExts(resolve(cfg.rootDir, mapped)); if (r) return r; }
       }
       throw new Error(`Configuration error: could not locate module ${name} mapped as ${targets.join(', ')}`);
     }
@@ -879,7 +897,7 @@ function makeRuntime(cfg, ctx, api, testFile, conditions) {
       if (cfg && !name.startsWith('.') && !name.startsWith('/')) {
         const dirs = [];
         for (const md of cfg.moduleDirectories) if (md !== 'node_modules') { if (md.startsWith('/')) dirs.push(md); else for (let d = dirname(from); ; d = dirname(d)) { dirs.push(join(d, md)); if (dirname(d) === d) break; } }
-        for (const d of [...dirs, ...cfg.modulePaths]) { try { return { key: nodeResolve(join(d, 'x.js'), './' + name) }; } catch {} }
+        for (const d of [...dirs, ...cfg.modulePaths]) { const r = withExts(join(d, name)); if (r) return { key: r }; try { return { key: nodeResolve(join(d, 'x.js'), './' + name) }; } catch {} }
       }
       if (virtuals.has(vkey(from, name))) return { key: vkey(from, name) };
       const err = new Error(`Cannot find module '${name}' from '${relative(process.cwd(), from)}'`);
@@ -904,8 +922,10 @@ function makeRuntime(cfg, ctx, api, testFile, conditions) {
     if (virtual) { try { return resolveFrom(from, name).key; } catch { const k = vkey(from, name); virtuals.add(k); return k; } }
     return resolveFrom(from, name).key;
   }
+  let outerMocks = null;   // while isolating: the main mock registry, which jest falls back to
   function getMock(from, name, key) {
     if (mockRegistry.has(key)) return mockRegistry.get(key);
+    if (outerMocks && outerMocks.has(key)) return outerMocks.get(key);
     let f = factories.get(key);
     let exp;
     if (f) exp = f();
@@ -918,6 +938,8 @@ function makeRuntime(cfg, ctx, api, testFile, conditions) {
   }
   function requireModuleOrMock(from, name) {
     if (typeof name !== 'string') throw new TypeError('The "id" argument must be of type string');
+    // jest-runtime answers @jest/globals itself (babel-jest's hoisting requires it for `jest`)
+    if (name === '@jest/globals') return { ...api.G, jest: jestFor(from) };
     let r;
     try { r = resolveFrom(from, name); } catch (e) { const k = vkey(from, name); if (factories.has(k)) return getMock(from, name, k); throw e; }
     const key = r.key;
@@ -935,6 +957,8 @@ function makeRuntime(cfg, ctx, api, testFile, conditions) {
   const automockSrc = new Map();
   function actualForAutomock(from, name, key) {
     if (automockSrc.has(key)) return automockSrc.get(key);
+    // jest seeds empty metadata first: a circular require met while generating this automock gets an empty mock
+    automockSrc.set(key, {});
     const r0 = registry, m0 = mockRegistry;
     registry = new Map(); mockRegistry = new Map();
     let exp;
@@ -950,15 +974,23 @@ function makeRuntime(cfg, ctx, api, testFile, conditions) {
   function compile(path, src) {
     let st;
     try { st = statSync(path); } catch { st = { mtimeMs: 0, size: 0 }; }
-    const ck = path + '\0' + st.mtimeMs + '\0' + st.size + '\0' + (cfg && cfg.hoist ? 1 : 0) + (cfg ? 'j' : '') + (COV ? COV.mode : '');
+    const ck = path + '\0' + st.mtimeMs + '\0' + st.size + '\0' + (cfg && cfg.hoist ? 1 : 0) + (cfg ? 'j' : '') + (COV ? COV.mode : '') + (JT ? 't' : '');
     let s = scriptCache.get(ck);
     if (!s) {
       let code = src === undefined ? readFileSync(path, 'utf8') : src;
+      let transformed = false;
+      const instrumentHere = !!(COV && COV.mode === 'istanbul' && COV.keep(path));
+      if (jtWants(path)) {
+        // jest-runtime's coverage options: the transformer decides itself whether to instrument (shouldInstrument)
+        const r = JT.transformer.transform(path, { instrument: instrumentHere, collectCoverage: instrumentHere, collectCoverageFrom: (JEST && JEST.collectCoverageFrom) || [], collectCoverageOnlyFrom: undefined, coverageProvider: 'babel', changedFiles: undefined, sourcesRelatedToTestsInChangedFiles: undefined, supportsDynamicImport: false, supportsExportNamespaceFrom: false, supportsStaticESM: false, supportsTopLevelAwait: false }, code);
+        code = typeof r === 'string' ? r : r.code;
+        transformed = true;
+      }
       if (code.startsWith('#!')) code = '//' + code;
-      const ext = extname(path);
+      const ext = transformed ? '.js' : extname(path);
       if ((ext === '.ts' || ext === '.cts' || ext === '.mts') && stripTS) code = stripTS(code, { mode: 'transform' });
-      if (cfg && cfg.hoist && !path.includes('/node_modules/')) code = hoistMocks(code);
-      if (COV && COV.mode === 'istanbul' && COV.keep(path)) {
+      if (cfg && cfg.hoist && !transformed && !path.includes('/node_modules/')) code = hoistMocks(code);
+      if (COV && COV.mode === 'istanbul' && COV.keep(path) && !transformed) {
         try { const r = istInstrument(code, path); code = r.code; COV.metas[path] = r.meta; }
         catch (e) { process.stderr.write(`matest: coverage: could not instrument ${path}: ${e.message}\n`); }
       }
@@ -1022,8 +1054,8 @@ function makeRuntime(cfg, ctx, api, testFile, conditions) {
     j.createMockFromModule = (name) => api.automock(actualForAutomock(from, name, keyFor(from, name)));
     j.genMockFromModule = j.createMockFromModule;
     j.resetModules = () => { registry = new Map(); mockRegistry = new Map(); return j; };
-    j.isolateModules = (f) => { const r0 = registry, m0 = mockRegistry; registry = new Map(); mockRegistry = new Map(); try { f(); } finally { registry = r0; mockRegistry = m0; } return j; };
-    j.isolateModulesAsync = async (f) => { const r0 = registry, m0 = mockRegistry; registry = new Map(); mockRegistry = new Map(); try { await f(); } finally { registry = r0; mockRegistry = m0; } };
+    j.isolateModules = (f) => { const r0 = registry, m0 = mockRegistry, o0 = outerMocks; outerMocks = mockRegistry; registry = new Map(); mockRegistry = new Map(); try { f(); } finally { registry = r0; mockRegistry = m0; outerMocks = o0; } return j; };
+    j.isolateModulesAsync = async (f) => { const r0 = registry, m0 = mockRegistry, o0 = outerMocks; outerMocks = mockRegistry; registry = new Map(); mockRegistry = new Map(); try { await f(); } finally { registry = r0; mockRegistry = m0; outerMocks = o0; } };
     j.enableAutomock = () => { automockAll = true; return j; };
     j.disableAutomock = () => { automockAll = false; return j; };
     jestCache.set(from, j);
@@ -1107,6 +1139,11 @@ function selector(rel) {
   const re = new RegExp('^' + f.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$', 's');
   return (name) => re.test(name) || (/^t_[0-9a-f]{8}$/.test(f) && f === 't_' + createHash('sha256').update(rel + '\n' + name).digest('hex').slice(0, 8));
 }
+// jest-circus reaches hooks and tests through chains of `await dispatch(...)`, so pending promise chains of
+// the code under test (a router's first navigation, ...) get that many microtask turns first. Measured on
+// jest 29: ~18 before the first beforeAll, ~69 before the first test's hooks, ~34 around a test, ~53 between
+// tests. matest yields about the same, so code that relies on it behaves the same.
+const hops = async (n) => { for (let i = 0; i < n; i++) await null; };
 async function runTree(api, cfg, file, rel) {
   const selected = selector(rel);
   const { root, st } = api;
@@ -1127,10 +1164,12 @@ async function runTree(api, cfg, file, rel) {
   async function runSuite(s, path, bef, aft, inOnly, skipped) {
     if (s.error) { failAll(s, path, s.error); if (!s.kids.length) report(path.join(' > ') || '<describe>', 'errored', 0, s.error); return; }
     if (skipped || !hasRunnable(s, inOnly)) { skipAll(s, path, 'skipped'); return; }
+    if (s === root) await hops(18);
     for (const h of s.before) {
       try { await invoke(h.fn, h.fn.length > 0, tmo(h), 'a beforeAll hook'); }
       catch (e) { failAll(s, path, e); for (const a of s.after) { try { await invoke(a.fn, a.fn.length > 0, tmo(a), 'an afterAll hook'); } catch {} } return; }
     }
+    if (s === root) await hops(12);
     for (const k of s.kids) {
       const name = [...path, k.name].filter(Boolean).join(' > ');
       if (!k.test) { await runSuite(k, [...path, k.name], [...bef, ...k.beforeEach], [...k.afterEach, ...aft], isSel(k, inOnly), k.mode === 'skip'); continue; }
@@ -1138,6 +1177,7 @@ async function runTree(api, cfg, file, rel) {
       const jestName = [...path, k.name].filter(Boolean).join(' ');
       if (k.mode === 'skip' || (only && !isSel(k, inOnly)) || !selected(name)) { if (st.snap) st.snap.markChecked(jestName); report(name, 'skipped', 0); continue; }
       st.jestName = jestName;
+      await hops(51);
       const t0 = Date.now();
       st.assertions = 0; st.expectN = null; st.hasAssertions = false; st.currentTestName = name;
       if (cfg) { if (cfg.clearMocks) api.jestBase.clearAllMocks(); if (cfg.resetMocks) api.jestBase.resetAllMocks(); if (cfg.restoreMocks) api.jestBase.restoreAllMocks(); }
@@ -1150,6 +1190,7 @@ async function runTree(api, cfg, file, rel) {
           if (st.expectN !== null && st.assertions !== st.expectN) throw new Fail(`expected ${st.expectN} assertion${st.expectN === 1 ? '' : 's'} to be called but received ${st.assertions}`, String(st.expectN), String(st.assertions));
           if (st.hasAssertions && st.assertions === 0) throw new Fail('expected at least one assertion to be called but received none', '>= 1', '0');
           if (k.failing) throw new Fail('failing test passed', 'a failure', 'pass');
+          await hops(30);
         } catch (e) { if (k.failing && !(e instanceof Fail && e.message === 'failing test passed')) err = null; else err = e; }
       }
       for (const h of aft) { try { await invoke(h.fn, h.fn.length > 0, tmo(h), 'an afterEach hook'); } catch (e) { if (!err) err = e; } }
@@ -1240,6 +1281,7 @@ async function runFileInContext(f, rel) {
   const rt = makeRuntime(JEST, ctx, api, f, jsd ? jsd.conditions : null);
   g.jest = rt.jestFor(f);
   if (JEST) for (const [k, v] of Object.entries(JEST.globals)) g[k] = v;
+  if (COV) COV.curGlobal = g;
   if (COV && COV.mode === 'istanbul') {
     const store = () => COV.store;
     g.__MT_COV__ = (p, nS, nF, bLens) => { const st = store(); if (!st.has(p)) st.set(p, { s: new Array(nS).fill(0), f: new Array(nF).fill(0), b: bLens.map((n) => new Array(n).fill(0)) }); return st.get(p); };
@@ -1277,11 +1319,34 @@ async function runFileESM(f) {
   out({ event: 'summary', passed: 0, failed: 0 });
 }
 const ESM = /^\s*(import\s+[\w{*'"]|import\{|export\s)/m;
-const isESM = (f, src) => f.endsWith('.mjs') || (!f.endsWith('.cjs') && ESM.test(src));
+const isESM = (f, src) => !jtWants(resolve(f)) && (f.endsWith('.mjs') || (!f.endsWith('.cjs') && ESM.test(src)));
 
+// custom transforms: the project's own jest (jest-config readConfig + @jest/transform ScriptTransformer) does
+// the work, so presets, babel-jest/ts-jest/vue-jest, transformIgnorePatterns and jest.mock hoisting are jest's
+let JT = null;
+async function initTransforms() {
+  if (!JEST) return;
+  const t = JEST.rawTransform;
+  const explicitNone = t && typeof t === 'object' && Object.keys(t).length === 0 && !JEST.preset;
+  if (explicitNone) return;
+  const jr = createRequire(join(JEST.rootDir, 'x.js'));
+  const from = (name) => { try { return jr(name); } catch {} for (const via of ['jest', '@jest/core', 'jest-cli']) { try { return createRequire(jr.resolve(via + '/package.json'))(name); } catch {} } try { return createRequire(createRequire(jr.resolve('jest/package.json')).resolve('@jest/core/package.json'))(name); } catch {} return null; };
+  const jestConfig = from('jest-config'), jtr = from('@jest/transform');
+  if (!jestConfig || !jtr) { if (t || JEST.preset) JEST.unsupported.push('transform (jest-config/@jest/transform not found in the project)'); return; }
+  const { projectConfig } = await jestConfig.readConfig({ _: [], $0: 'matest' }, JEST.from || JEST.rootDir);
+  const cacheDirectory = join(resolve(process.env.MATEST_SCRATCH || '.matest'), 'jest-cache');
+  const cfg = { ...projectConfig, cacheDirectory };
+  const transformer = jtr.createScriptTransformer ? await jtr.createScriptTransformer(cfg) : new jtr.ScriptTransformer(cfg);
+  JT = { transformer, cfg, exts: cfg.moduleFileExtensions || ['js'] };
+}
+const jtWants = (p) => { try { return !!JT && !p.includes('/node_modules/matest') && JT.transformer.shouldTransform(p) && !!JT.transformer._getTransformPath(p); } catch { return false; } };
 async function initJest() {
   if (!process.env.MATEST_JEST) return;
+  // as jest-cli and its workers: transformers (babel's api.env('test'), ...) read the real environment
+  if (process.env.NODE_ENV == null) process.env.NODE_ENV = 'test';
+  if (process.env.JEST_WORKER_ID == null) process.env.JEST_WORKER_ID = process.env.MATEST_WORKER_ID || '1';
   JEST = await loadJestConfig(resolve(process.env.MATEST_JEST));
+  if (JEST && !process.env.MATEST_NO_TRANSFORM && !(JEST.projectList && process.env.MATEST_JEST_PROJECT === undefined)) { try { await initTransforms(); } catch (e) { process.stderr.write('matest: transforms unavailable: ' + ((e && e.message) || e) + '\n'); } }
   // a project's suite runs with that project's config (global options from the root, as in jest)
   if (JEST && JEST.projectList && process.env.MATEST_JEST_PROJECT !== undefined) {
     const root = JEST;
@@ -10530,6 +10595,8 @@ async function covWindow() {
     // jest reads each test file's own __coverage__ object at its end; later increments are lost
     const w = [];
     for (const [p, d] of COV.store) w.push({ path: p, s: d.s.slice(), f: d.f.slice(), b: d.b.map((x) => x.slice()) });
+    const gc = COV.curGlobal && COV.curGlobal.__coverage__;
+    if (gc) for (const p of Object.keys(gc)) w.push({ path: p, full: JSON.parse(JSON.stringify(gc[p].data || gc[p])) });
     if (w.length) COV.windows.push(w);
     COV.store = new Map(); COV.on = false;
     return;
@@ -10659,6 +10726,26 @@ function toIstanbul(code, wrap, functions, empty) {
   fnMeta.forEach((f, k) => { const loc = f.loc || { start: { line: 1, column: 0 }, end: { line: lines.length ? lines[lines.length - 1].line : 1, column: lines.length ? lines[lines.length - 1].end - lines[lines.length - 1].start : 0 } }; fc.fnMap[k] = { name: f.name, decl: loc, loc, line: f.line }; fc.f[k] = f.count; });
   return { fc, statements: st, branches: br, functions: fnc, lcov, uncovered: unc.length ? unc : [...new Set(brLines)].sort((a, b) => a - b) };
 }
+// a project module, resolved from the project or from inside jest's own packages
+function projectModule(name, via) {
+  const root = JEST ? JEST.rootDir : process.cwd();
+  const jr = createRequire(join(root, 'x.js'));
+  try { return jr(name); } catch {}
+  for (const v of via) { try { return createRequire(jr.resolve(v + '/package.json'))(name); } catch {} }
+  for (const v of via) { try { return createRequire(createRequire(jr.resolve('jest/package.json')).resolve('@jest/core/package.json'))(v) && createRequire(createRequire(createRequire(jr.resolve('jest/package.json')).resolve('@jest/core/package.json')).resolve(v + '/package.json'))(name); } catch {} }
+  return null;
+}
+// summary/lcov/json for a complete istanbul FileCoverage data object (what jest-instrumented code records)
+function fromIstanbulData(d) {
+  const ks = Object.keys(d.statementMap), kf = Object.keys(d.fnMap), kb = Object.keys(d.branchMap);
+  const meta = { sLines: ks.map((k) => d.statementMap[k].start.line), fCount: kf.length, fNames: kf.map((k) => d.fnMap[k].name), fLines: kf.map((k) => (d.fnMap[k].decl || d.fnMap[k].loc).start.line), bLens: kb.map((k) => d.b[k].length), bLines: kb.map((k) => d.branchMap[k].line || d.branchMap[k].loc.start.line) };
+  const x = { s: ks.map((k) => d.s[k]), f: kf.map((k) => d.f[k]), b: kb.map((k) => d.b[k]) };
+  const r = istSummary(meta, x, d.path);
+  r.fc = d;
+  // lcov branch keys are the data's own keys
+  r.lcov.brs = []; kb.forEach((k) => d.b[k].forEach((c, i) => r.lcov.brs.push({ line: d.branchMap[k].loc.start.line, key: k, i, count: c })));
+  return r;
+}
 // istanbul FileCoverage totals: lines = statements grouped by start line (max count per line)
 const IST_SCHEMA = createHash('sha1').update('istanbul-lib-instrument@4').digest('hex');
 function istFileCoverage(path, meta, x) {
@@ -10729,7 +10816,7 @@ function jsonText(files) {
   return out + '}\n';
 }
 // clover.xml as istanbul-reports 3.1 writes it (the two timestamps aside)
-function cloverText(files, sums, total) {
+function cloverText(files, sums, total, zeroEmpty) {
   const out = ['<?xml version="1.0" encoding="UTF-8"?>'];
   const stack = [];
   const ind = (s) => '  '.repeat(stack.length) + s;
@@ -10762,6 +10849,45 @@ function cloverText(files, sums, total) {
         inline('line', a);
       }
       close();
+    }
+  }
+  while (stack.length) close();
+  return out.join('\n') + '\n';
+}
+// cobertura-coverage.xml as istanbul-reports 3.1 writes it (its timestamp aside)
+function coberturaText(files, sums, total, projectRoot, zeroEmpty) {
+  const esc = (s) => String(s).replace(/[&<>'"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[c]);
+  const out = ['<?xml version="1.0" ?>', '<!DOCTYPE coverage SYSTEM "http://cobertura.sourceforge.net/xml/coverage-04.dtd">'];
+  const stack = [];
+  const ind = (s) => '  '.repeat(stack.length) + s;
+  const attrs = (o) => Object.entries(o || {}).map(([k, v]) => ` ${k}="${v}"`).join('');
+  const open = (n, o) => { out.push(ind(`<${n}${attrs(o)}>`)); stack.push(n); };
+  const close = () => { const n = stack.pop(); out.push(ind(`</${n}>`)); };
+  const inline = (n, o, content) => out.push(ind(`<${n}${attrs(o)}${content ? `>${content}</${n}>` : '/>'}`));
+  const sumOf = (list) => { const z = zeroSum(); for (const f of list) addSum(z, sums[f]); return z; };
+  open('coverage', { 'lines-valid': total.lines.total, 'lines-covered': total.lines.covered, 'line-rate': total.lines.pct / 100.0, 'branches-valid': total.branches.total, 'branches-covered': total.branches.covered, 'branch-rate': total.branches.pct / 100.0, timestamp: Date.now().toString(), complexity: '0', version: '0.1' });
+  open('sources'); inline('source', null, projectRoot); close();
+  open('packages');
+  const pkgOpen = [];
+  for (const x of pkgTree(Object.keys(files))) {
+    if (x.kind === 'summary') { const has = x.files.length > 0; pkgOpen.push(has); if (has) { const m = sumOf(x.files); if (zeroEmpty && !x.root && m.lines.total === 0) for (const k of ['statements', 'branches', 'functions', 'lines']) m[k].pct = 0; open('package', { name: x.root ? 'main' : esc(x.name), 'line-rate': m.lines.pct / 100.0, 'branch-rate': m.branches.pct / 100.0 }); open('classes'); } }
+    else if (x.kind === 'end') { if (pkgOpen.pop()) { close(); close(); } }
+    else {
+      const fc = files[x.file].fc, m = sums[x.file];
+      open('class', { name: esc(x.name), filename: relative(projectRoot, x.file), 'line-rate': m.lines.pct / 100.0, 'branch-rate': m.branches.pct / 100.0 });
+      open('methods');
+      if (fc) for (const [k, { name, decl }] of Object.entries(fc.fnMap)) { const hits = fc.f[k]; open('method', { name: esc(name), hits, signature: '()V' }); open('lines'); inline('line', { number: decl.start.line, hits }); close(); close(); }
+      close();
+      open('lines');
+      const byLine = {};
+      if (fc) Object.entries(fc.branchMap).forEach(([k, bm]) => { const l = bm.line || bm.loc.start.line; (byLine[l] = byLine[l] || []).push(...fc.b[k]); });
+      for (const [l, hits] of (files[x.file].lcov ? files[x.file].lcov.lines : [])) {
+        const a = { number: l, hits, branch: 'false' };
+        const bd = byLine[l];
+        if (bd) { const cov = bd.filter((v) => v > 0).length; a.branch = true; a['condition-coverage'] = (cov / bd.length) * 100 + '% (' + cov + '/' + bd.length + ')'; }
+        inline('line', a);
+      }
+      close(); close();
     }
   }
   while (stack.length) close();
@@ -10825,7 +10951,7 @@ async function coverageReport() {
   const cfg = JEST;
   const root = cfg ? cfg.rootDir : process.cwd();
   const per = new Map();
-  const ist = new Map(), metas = {};
+  const ist = new Map(), metas = {}, full = new Map();
   let mode = 'v8';
   for (const n of readdirSync(dir)) {
     if (!/^cov-w\d+\.json$/.test(n)) continue;
@@ -10835,6 +10961,14 @@ async function coverageReport() {
       mode = 'istanbul';
       Object.assign(metas, d.metas || {});
       for (const w of d.procs) for (const x of w) {
+        if (x.full) {
+          const a = full.get(x.path);
+          if (!a) { full.set(x.path, x.full); continue; }
+          for (const k of Object.keys(x.full.s)) a.s[k] += x.full.s[k];
+          for (const k of Object.keys(x.full.f)) a.f[k] += x.full.f[k];
+          for (const k of Object.keys(x.full.b)) x.full.b[k].forEach((v, j) => { a.b[k][j] += v; });
+          continue;
+        }
         const a = ist.get(x.path);
         if (!a) { ist.set(x.path, x); continue; }
         x.s.forEach((v, i) => { a.s[i] += v; }); x.f.forEach((v, i) => { a.f[i] += v; }); x.b.forEach((arr, i) => arr.forEach((v, j) => { a.b[i][j] += v; }));
@@ -10852,8 +10986,19 @@ async function coverageReport() {
     files[p] = toIstanbul(list[0].code, list[0].wrap, sc.functions, false);
   }
   for (const [p, x] of ist) files[p] = istSummary(metas[p], x, p);
+  for (const [p, d] of full) files[p] = fromIstanbulData(d);
   if (cfg && cfg.collectCoverageFrom) for (const p of walkFiles(root, covFilter(cfg))) {
     if (files[p]) continue;
+    if (mode === 'istanbul' && jtWants(p)) {
+      // jest's generateEmptyCoverage: instrument through the transformer, then readInitialCoverage
+      try {
+        const r = JT.transformer.transformSource ? JT.transformer.transformSource(p, readFileSync(p, 'utf8'), { instrument: true, supportsDynamicImport: false, supportsExportNamespaceFrom: false, supportsStaticESM: false, supportsTopLevelAwait: false }) : JT.transformer.transform(p, { instrument: true }, readFileSync(p, 'utf8'));
+        const ili = projectModule('istanbul-lib-instrument', ['@jest/reporters', 'babel-plugin-istanbul']);
+        const ic = ili && ili.readInitialCoverage((r && r.code) || r);
+        if (ic && ic.coverageData) { const cd = ic.coverageData; delete cd._coverageSchema; delete cd.hash; files[p] = fromIstanbulData(cd); }
+      } catch (e) { process.stderr.write(`matest: coverage: ${relative(root, p)}: ${e.message}\n`); }
+      continue;
+    }
     if (mode === 'istanbul') {
       let meta; try { meta = istPlan(readFileSync(p, 'utf8'), 'x').meta; } catch { continue; }
       files[p] = istSummary(meta, { s: meta.sLines.map(() => 0), f: new Array(meta.fCount).fill(0), b: meta.bLens.map((n) => new Array(n).fill(0)) }, p);
@@ -10905,11 +11050,21 @@ async function coverageReport() {
   const rnames = reporters.map((r) => (Array.isArray(r) ? r[0] : r));
   const explicit = !!(cfg && cfg.coverageReporters);
   writeFileSync(join(outDir, 'coverage-summary.json'), JSON.stringify(summary));
-  if (rnames.includes('lcov') || rnames.includes('lcovonly')) writeFileSync(join(outDir, 'lcov.info'), lcovText(files, sums, root));
-  if (rnames.includes('lcov') || rnames.includes('html')) writeHtml(rnames.includes('html') && !rnames.includes('lcov') ? outDir : join(outDir, 'lcov-report'), files, sums, total, root, writeFileSync, mkdirSync);
-  if (rnames.includes('json')) writeFileSync(join(outDir, 'coverage-final.json'), jsonText(files));
-  if (rnames.includes('clover')) writeFileSync(join(outDir, 'clover.xml'), cloverText(files, sums, total));
-  const unsupported = rnames.filter((r) => !['lcov', 'lcovonly', 'html', 'text', 'text-summary', 'json-summary', 'json', 'clover'].includes(r));
+  // reporters run in the configured order, like jest: istanbul's html reporter (also inside 'lcov') sets pct
+  // to 0 on every empty non-root node's cached summary, which the reporters after it then print
+  let zeroEmpty = false;
+  for (const r of rnames) {
+    if (r === 'lcov' || r === 'lcovonly') writeFileSync(join(outDir, 'lcov.info'), lcovText(files, sums, root));
+    if (r === 'lcov' || r === 'html') writeHtml(r === 'html' ? outDir : join(outDir, 'lcov-report'), files, sums, total, root, writeFileSync, mkdirSync);
+    if (r === 'json') writeFileSync(join(outDir, 'coverage-final.json'), jsonText(files));
+    if (r === 'clover') writeFileSync(join(outDir, 'clover.xml'), cloverText(files, sums, total, zeroEmpty));
+    if (r === 'cobertura') writeFileSync(join(outDir, 'cobertura-coverage.xml'), coberturaText(files, sums, total, process.cwd(), zeroEmpty));
+    if ((r === 'lcov' || r === 'html') && !zeroEmpty) {
+      zeroEmpty = true;
+      for (const p of Object.keys(sums)) if (sums[p].lines.total === 0) for (const k of ['statements', 'branches', 'functions', 'lines']) sums[p][k].pct = 0;
+    }
+  }
+  const unsupported = rnames.filter((r) => !['lcov', 'lcovonly', 'html', 'text', 'text-summary', 'json-summary', 'json', 'clover', 'cobertura'].includes(r));
   for (const r of unsupported) process.stderr.write(`matest: coverage reporter '${r}' is not supported yet, skipped\n`);
   process.stdout.write(JSON.stringify({ provider: mode === 'istanbul' ? 'babel' : 'v8', files: Object.keys(sums).length, total: { lines: total.lines.pct, statements: total.statements.pct, branches: total.branches.pct, functions: total.functions.pct }, thresholds_ok: fails.length === 0, threshold_failures: fails, summary_json: relative(process.cwd(), join(outDir, 'coverage-summary.json')) }) + '\n');
 }
@@ -10926,7 +11081,7 @@ if (mode === '--jest-config') {
     if (typeof c.maxWorkers === 'number') jobs = c.maxWorkers;
     else if (typeof c.maxWorkers === 'string' && c.maxWorkers.endsWith('%')) jobs = Math.max(1, Math.floor((await import('node:os')).cpus().length * parseInt(c.maxWorkers, 10) / 100));
     const unsupported = [...c.unsupported, ...(c.projectList || []).flatMap((pc) => pc.unsupported)];
-    process.stdout.write(JSON.stringify({ ok: true, from: relative(process.cwd(), c.from), files, projects, jobs, timeout_ms: c.testTimeout, unsupported }) + '\n');
+    process.stdout.write(JSON.stringify({ ok: true, from: relative(process.cwd(), c.from), files, projects, jobs, timeout_ms: c.testTimeout, collect_coverage: !!c.collectCoverage, unsupported }) + '\n');
   } catch (e) {
     process.stdout.write(JSON.stringify({ ok: false, error: 'jest config failed to load: ' + String((e && e.message) || e) }) + '\n');
   }

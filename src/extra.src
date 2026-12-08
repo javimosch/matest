@@ -31,8 +31,8 @@ func cmd_feedback(a) {
 func cmd_why(a) {
     pos := positionals(a)
     if len(pos) == 0 { fail_exit(80, "invalid_arguments", "usage: matest why <test-id>", []string{"matest run"}, false) }
-    if !file_exists(".matest/last.json") { fail_exit(92, "not_found", "no previous run recorded (.matest/last.json)", []string{"matest run"}, false) }
-    r := parse(read_file(".matest/last.json"), Result{})
+    if !file_exists(scratch_dir() + "/last.json") { fail_exit(92, "not_found", "no previous run recorded (" + scratch_dir() + "/last.json)", []string{"matest run"}, false) }
+    r := parse(read_file(scratch_dir() + "/last.json"), Result{})
     for _, t := range r.tests {
         if t.id == pos[0] {
             println("{\"ok\":true,\"run_id\":\"" + r.run_id + "\",\"test\":" + fix(json(t)) + ",\"cache\":\"not available in this build\"}")
@@ -42,9 +42,16 @@ func cmd_why(a) {
     fail_exit(92, "not_found", "no failed test " + pos[0] + " in the last run (passing tests are not recorded)", []string{"matest run"}, false)
 }
 
+// the scratch directory: $MATEST_SCRATCH, else .matest in the current directory
+func scratch_dir() {
+    sd := env("MATEST_SCRATCH")
+    if sd == "" { sd = ".matest" }
+    return sd
+}
+
 func save_last(doc) {
-    mkdir(".matest")
-    write_file(".matest/last.json", doc)
+    mkdir(scratch_dir())
+    write_file(scratch_dir() + "/last.json", doc)
 }
 
 // ---- shard: stable split by hash of the path (adding a file never moves others)

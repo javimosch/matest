@@ -1,0 +1,33 @@
+{
+ "jest": "29.7.0 (also matched with jest 27.5)",
+ "numPassedTests": 3,
+ "numFailedTests": 1,
+ "testResults": [
+  {
+   "name": "transform.test.js",
+   "message": "",
+   "assertionResults": [
+    {
+     "ancestorTitles": [],
+     "title": "a custom transformer handles .txt",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "moduleFileExtensions resolve an extensionless require",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "transformIgnorePatterns leave a file untransformed",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "fails on purpose",
+     "status": "failed"
+    }
+   ]
+  }
+ ]
+}

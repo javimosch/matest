@@ -1,1 +1,1 @@
-Jest: "global" coverage threshold for functions (70%) not met: 40%
+Jest: "global" coverage threshold for functions (70%) not met: 42.85%

@@ -1,6 +1,6 @@
 {
  "jest": "29.7.0",
- "numPassedTests": 37,
+ "numPassedTests": 41,
  "numFailedTests": 3,
  "testResults": [
   {
@@ -198,6 +198,20 @@
      "ancestorTitles": [],
      "title": "arrow body on the next line survives instrumentation",
      "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "a fresh clock per useFakeTimers()"
+     ],
+     "title": "leaves a timer behind",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "a fresh clock per useFakeTimers()"
+     ],
+     "title": "starts with no timers",
+     "status": "passed"
     }
    ]
   },
@@ -263,6 +277,16 @@
     {
      "ancestorTitles": [],
      "title": "relative virtual mock is shared by absolute path",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "isolateModules reuses a mock built outside the isolation (jest falls back to the main mock registry)",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "automock of a module in a require cycle (jest seeds empty metadata)",
      "status": "passed"
     }
    ]

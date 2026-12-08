@@ -136,9 +136,24 @@ the window closed after the file; jsdom is taken from the project (or via jest-e
 jest-environment-jsdom 27.5 (jsdom 16.7) on the fixture. `projects`: directory globs, config files and
 inline objects, each a suite with its own config; coverage options from the root. Same outcomes as jest 29.7.
 
+## M13 — custom transforms — **v0.14.0**
+`transform` and `preset` via the project's own jest: jest-config's `readConfig` and @jest/transform's
+ScriptTransformer (jest 27 and 29 both work), so babel-jest/ts-jest/vue-jest, transformIgnorePatterns,
+transformer caching and babel-jest's `jest.mock` hoisting are jest's own; `@jest/globals` answered by the
+runtime; `moduleFileExtensions` resolution (`.vue`, `.ts`); coverage of transformed code instrumented by jest's
+transformer (source-mapped, as jest); `collectCoverage: true` honoured; cobertura reporter.
+**Verified** on a private Vue 3 + TypeScript frontend (jest 27, jsdom, ts-jest preset, babel-jest, vue3-jest):
+all 433 test files give jest's per-test outcomes; with coverage, lcov.info and cobertura-coverage.xml are
+byte-identical to jest's on three subsets. The reference Node codebase (408 files) still matches jest.
+jest behaviour that had to be reproduced to get there, each found by a differing test:
+`NODE_ENV=test`/`JEST_WORKER_ID` in the real process (babel configs read them); the microtask turns
+jest-circus gives before hooks and tests (a router's first navigation finishing before tests);
+`isolateModules` falling back to already-built mocks; a fresh fake clock per `useFakeTimers()`;
+automocks seeded with empty metadata so require cycles terminate; istanbul's html reporter zeroing
+empty files' percentages for the reporters after it. Also fixed: `last.json` now goes to MATEST_SCRATCH.
+
 ## Still open
-- jest drop-in: custom transforms (babel-jest, ts-jest, @vue/vue3-jest: what frontend projects need),
-  cobertura/teamcity reporters.
+- jest drop-in: teamcity reporter; ESM test files with `jest.mock` (jest's own experimental ESM).
 - `update` (cli-update-spec): needs a public `/version` endpoint serving `{version, download, sha256}`;
   GitHub releases alone do not provide that shape. `telemetry`: needs a collector URL. Both need a hosting decision.
 - JS: snapshots, `.only`, module mocks. PHP: mocks, per-test timeouts.

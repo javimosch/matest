@@ -1,6 +1,6 @@
 // matest — language-agnostic, agent-first test orchestrator. See docs/ and PROTOCOL.md.
 
-func matest_version() { return "0.4.1" }
+func matest_version() { return "0.5.0" }
 
 func fix(s) { return replace(s, "\"etype\":", "\"type\":") }
 

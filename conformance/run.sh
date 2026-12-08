@@ -8,7 +8,7 @@ chk() { N=$((N+1)); if [ "$2" = "$3" ]; then echo "  ok   $1"; else echo "  FAIL
 val() { python3 -c "import json,sys;d=json.load(open('$1'));print($2)"; }
 EXECS="local"; command -v cell >/dev/null && EXECS="local cell"
 for ex in $EXECS; do
-  for lang in mfl c; do
+  for lang in mfl c js; do
     echo "== $lang / $ex"
     cd "$HERE/fixtures/$lang"; mkdir -p .matest; O=.matest/o.json
     "$M" run --executor $ex > "$O" 2>/dev/null; rc=$?
@@ -20,6 +20,12 @@ for ex in $EXECS; do
       chk "syntax error is errored, not green" "$(val $O "[t['error']['type'] for t in d['tests'] if t['file'].endswith('bad_test.src')][0]")" suite_error
       chk "missing summary is errored" "$(val $O "[t['status'] for t in d['tests'] if t['file'].endswith('nosum_test.src')][0]")" errored
       chk "glued frame parsed" "$(val $O "[f['passed'] for f in d['files'] if f['path'].endswith('pass_test.src')][0]")" 2
+    elif [ $lang = js ]; then
+      chk "one assertion failure" "$(val $O "d['summary']['failed']")" 1
+      chk "crash + syntax error are errored" "$(val $O "d['summary']['errored']")" 2
+      chk "skip+todo counted as skipped" "$(val $O "d['summary']['skipped']")" 2
+      chk "output glued before a frame still parsed" "$(val $O "[f['passed'] for f in d['files'] if f['path'].endswith('a.test.js')][0]")" 5
+      chk "failure carries a location" "$(val $O "[t['error']['location'] for t in d['tests'] if t['name'].endswith('wrong')][0]")" a.test.js:3
     else
       chk "expect/assert failures counted" "$(val $O "d['summary']['failed']")" 2
       chk "segfault is errored with prior tests kept" "$(val $O "[(f['passed'],f['errored']) for f in d['files'] if f['path'].endswith('crash_test.c')][0]")" "(1, 1)"

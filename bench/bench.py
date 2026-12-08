@@ -27,6 +27,8 @@ run(f"{M} run --cache", c)
 out.append(scen("matest C adapter, warm cache (--cache, nothing changed)", f"{M} run --cache", c))
 if tools:
     env = {"PATH": f"{tools}/node/bin:{tools}/js/node_modules/.bin:" + os.environ["PATH"]}
+    out.append(scen("matest JS adapter, local (node per file, 4 jobs)", f"{M} run", j, env))
+    out.append(scen("matest JS adapter, cell (one jail per file)", f"{M} run --executor cell", j, env))
     out.append(scen("jest (cold, trivial JS files)", f"{tools}/js/node_modules/.bin/jest --silent --rootDir {j} --testEnvironment node --testMatch '**/*.test.js'", j, env))
     out.append(scen("vitest run (trivial JS files)", f"{tools}/js/node_modules/.bin/vitest run --globals --root {j} --reporter=dot", j, env))
     out.append(scen("bare node startup (floor for any JS runner)", "node -e 0", j, env))

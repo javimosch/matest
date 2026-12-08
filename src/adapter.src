@@ -8,19 +8,19 @@ func ev_err(msg) { return Ev{"suite_error", "", "errored", "", "", 0, msg, "", 0
 func ev_plain(kind) { return Ev{kind, "", "", "", "", 0, "", "", 0, 0, "", "", "", ""} }
 
 func adapter_main(lang, verb, file) {
-    if lang != "mfl" && lang != "c" {
+    if lang != "mfl" && lang != "c" && lang != "js" {
         eprintln("unknown adapter: " + lang)
         exit(80)
     }
     suite := parse(env("MATEST_SUITE"), Suite{})
     if verb == "list" {
         gran := "assertion"
-        if lang == "c" { gran = "test" }
+        if lang == "c" || lang == "js" { gran = "test" }
         println("{\"protocol\":\"0.1\",\"adapter\":\"matest-" + lang + "\",\"adapter_version\":\"" + matest_version() + "\",\"lang\":\"" + lang + "\",\"dynamic\":true,\"granularity\":\"" + gran + "\",\"tests\":[]}")
         exit(0)
     }
     if verb != "run" {
-        eprintln("usage: matest adapter mfl|c list|run <file>")
+        eprintln("usage: matest adapter mfl|c|js list|run <file>")
         exit(80)
     }
     frame(Ev{"hello", "", "", "", "", 0, "", "", 0, 0, "matest-" + lang, matest_version(), "0.1", lang})
@@ -34,8 +34,17 @@ func adapter_main(lang, verb, file) {
     base := sd + "/tmp/" + tag
     bin := base + ".bin"
     ok := false
-    if lang == "mfl" { ok = build_mfl(file, suite, base, bin) } else { ok = build_c(file, suite, base + ".inc", bin) }
-    if ok { run_built(bin, suite) }
+    prefix := sh_q(bin_path(bin))
+    if lang == "mfl" { ok = build_mfl(file, suite, base, bin) }
+    if lang == "c" { ok = build_c(file, suite, base + ".inc", bin) }
+    if lang == "js" {
+        node := env("NODE")
+        if node == "" { node = "node" }
+        write_file(base + ".mjs", js_rt())
+        prefix = sh_q(node) + " " + sh_q(base + ".mjs") + " " + sh_q(file)
+        ok = true
+    }
+    if ok { run_prog(prefix, suite) }
     frame(ev_plain("done"))
     exit(0)
 }
@@ -80,12 +89,12 @@ func build_c(file, suite, tmpdir, bin) {
     return true
 }
 
-func run_built(bin, suite) {
+func run_prog(prefix, suite) {
     limit := parse_int(env("MATEST_FILE_TIMEOUT_S"))
     if limit <= 0 { limit = 120 }
     envs := ""
     for _, k := range keys(suite.env) { envs = envs + k + "=" + sh_q(suite.env[k]) + " " }
-    code, out, err := exec(envs + "timeout " + str(limit) + " " + sh_q(bin_path(bin)))
+    code, out, err := exec(envs + "timeout " + str(limit) + " " + prefix)
     print(out)
     if !contains(out, "\"event\":\"summary\"") {
         msg := "no summary (exit " + str(code) + ")"

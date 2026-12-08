@@ -35,6 +35,18 @@ func colony_run(a, c) {
     mach := env("MACHIN")
     if mach == "" { mach = trim(mo) }
     if mach != "" { mcc, mco, mce := exec("cp " + sh_q(mach) + " " + sh_q(stage + "/machin")) }
+    needs_node := false
+    for _, su := range c.suites { if su.lang == "js" { needs_node = true } }
+    nodebind := []string{}
+    nodeenv := []string{"MACHIN=/mt/machin"}
+    if needs_node {
+        nc, no, ne := exec("command -v node")
+        nd := env("NODE")
+        if nd == "" { nd = trim(no) }
+        ndc, ndo, nde := exec("dirname " + sh_q(nd))
+        nodebind = []string{trim(ndo) + ":/nodebin:ro"}
+        nodeenv = []string{"MACHIN=/mt/machin", "NODE=/nodebin/node"}
+    }
     rid := substr(sha256(str(t0) + str(seed)), 0, 8)
     names := []string{}
     i := 1
@@ -45,7 +57,9 @@ func colony_run(a, c) {
         if flt != "" { inner = inner + " --filter " + sh_q(flt) }
         // failing tests are a RESULT, not a job failure: exit 0 so colony never retries the shard
         inner = inner + "; exit 0"
-        job := CJob{nm, "job", []string{"/bin/sh", "-c", inner}, []string{env("PWD") + ":/work:rw", stage + ":/mt:ro"}, []string{"MACHIN=/mt/machin"}, 0}
+        jbinds := []string{env("PWD") + ":/work:rw", stage + ":/mt:ro"}
+        for _, nb := range nodebind { jbinds = append(jbinds, nb) }
+        job := CJob{nm, "job", []string{"/bin/sh", "-c", inner}, jbinds, nodeenv, 0}
         jf := ".matest/run/" + nm + ".json"
         write_file(jf, json(job))
         ac, ao, ae := exec("colony apply -f " + sh_q(jf))

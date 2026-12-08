@@ -2,11 +2,13 @@
 # colony executor conformance: a 2-shard colony run must report the same tests,
 # statuses and exit code as a local run. Starts a throwaway colony serve+node
 # (loopback, port 47480) and stops them by PID.  Usage: conformance/colony.sh ./matest
+# usage: conformance/colony.sh ./matest [c|js|mfl]
 # needs: colony, cell on PATH (or COLONY_BIN / CELL_DIR), python3, cc
 set -u
 M=$(readlink -f "$1"); HERE=$(cd "$(dirname "$0")" && pwd)
 command -v colony >/dev/null || { echo "skip: colony not on PATH"; exit 0; }
-cd "$HERE/fixtures/c" || exit 1
+FX=${2:-c}
+cd "$HERE/fixtures/$FX" || exit 1
 mkdir -p .matest/colony-home
 export COLONY_HOME="$PWD/.matest/colony-home" COLONY_TOKEN=conformance-token-0123456789 COLONY_SERVER=http://127.0.0.1:47480
 colony serve --port 47480 > .matest/serve.log 2>&1 & SP=$!

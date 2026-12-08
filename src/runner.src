@@ -23,7 +23,15 @@ func run_file(path, suite, seed, tmo, self, filt, ex, stage) {
         mkdir(scratch)
         inner := "/mt/matest adapter " + suite.lang
         if suite.adapter != "" { inner = suite.adapter }
-        cmd = envp + "cell run --quiet --no-audit --net none --workdir /work --bind " + sh_q(env("PWD")) + ":/work:ro --bind " + sh_q(scratch) + ":/scratch:rw --bind " + sh_q(stage) + ":/mt:ro --env MATEST_SUITE --env MATEST_SEED --env MATEST_TIMEOUT_MS --env MATEST_FILTER --env MATEST_PROTOCOL --env-set MACHIN=/mt/machin --env-set MATEST_SCRATCH=/scratch --env-set TMPDIR=/tmp -- " + inner + " run " + sh_q(path)
+        nodeb := ""
+        if suite.lang == "js" {
+            nc, no, ne := exec("command -v node")
+            nd := env("NODE")
+            if nd == "" { nd = trim(no) }
+            ndc, ndo, nde := exec("dirname " + sh_q(nd))
+            nodeb = " --bind " + sh_q(trim(ndo)) + ":/nodebin:ro --env-set NODE=/nodebin/node"
+        }
+        cmd = envp + "cell run --quiet --no-audit --net none --workdir /work --bind " + sh_q(env("PWD")) + ":/work:ro --bind " + sh_q(scratch) + ":/scratch:rw --bind " + sh_q(stage) + ":/mt:ro --env MATEST_SUITE --env MATEST_SEED --env MATEST_TIMEOUT_MS --env MATEST_FILTER --env MATEST_PROTOCOL --env-set MACHIN=/mt/machin --env-set MATEST_SCRATCH=/scratch" + nodeb + " --env-set TMPDIR=/tmp -- " + inner + " run " + sh_q(path)
     }
     code, out, err := exec(cmd)
     fr := FileRes{path, suite.lang, suite.name, "passed", 0, false, 0, 0, 0, 0, 0, 0, "", ""}
@@ -60,7 +68,7 @@ func run_file(path, suite, seed, tmo, self, filt, ex, stage) {
                     msg := "expected " + e.expected + ", got " + e.actual
                     if e.message != "" { msg = e.message }
                     tests = append(tests, TestRes{id, path, nm, e.status, e.ms, TErr{msg, e.expected, e.actual, e.location, "assertion"}, repro_cmd(path, id, seed, ex)})
-                } else if e.status == "skipped" {
+                } else if e.status == "skipped" || e.status == "todo" {
                     fr.skipped = fr.skipped + 1
                 } else {
                     fr.passed = fr.passed + 1

@@ -1,0 +1,81 @@
+// util — shell quoting, glob, small helpers.
+
+func sh_q(s) { return "'" + replace(s, "'", "'\\''") + "'" }
+
+// wild_match: '*' matches any run of characters (no '/' handling needed: callers glob one path segment).
+func wild_match(pat, s) {
+    return wild_at(pat, 0, s, 0)
+}
+
+func wild_at(pat, pi, s, si) {
+    while pi < len(pat) {
+        c := charat(pat, pi)
+        if c == "*" {
+            // collapse runs of '*'
+            while pi < len(pat) && charat(pat, pi) == "*" { pi = pi + 1 }
+            if pi == len(pat) { return true }
+            k := si
+            while k <= len(s) {
+                if wild_at(pat, pi, s, k) { return true }
+                k = k + 1
+            }
+            return false
+        }
+        if si >= len(s) { return false }
+        if charat(s, si) != c { return false }
+        pi = pi + 1
+        si = si + 1
+    }
+    return si == len(s)
+}
+
+// glob expands one pattern whose wildcards are in the last path segment only.
+// A pattern without '*' is returned as-is (existence is checked by the caller).
+func glob(pat) {
+    out := []string{}
+    if !contains(pat, "*") {
+        out = append(out, pat)
+        return out
+    }
+    cut := -1
+    i := 0
+    while i < len(pat) {
+        if charat(pat, i) == "/" { cut = i }
+        i = i + 1
+    }
+    dir := "."
+    base := pat
+    prefix := ""
+    if cut >= 0 {
+        dir = substr(pat, 0, cut)
+        base = substr(pat, cut + 1, len(pat))
+        prefix = dir + "/"
+    }
+    ents := sort(list_dir(dir))
+    for _, e := range ents {
+        if wild_match(base, e) { out = append(out, prefix + e) }
+    }
+    return out
+}
+
+func glob_all(pats) {
+    out := []string{}
+    for _, p := range pats {
+        for _, f := range glob(p) { out = append(out, f) }
+    }
+    return out
+}
+
+func file_exists(p) {
+    k, sz, mt := stat(p)
+    return k == 1
+}
+
+func test_id(file, name) { return "t_" + substr(sha256(file + "\n" + name), 0, 8) }
+
+func tail_str(s, n) {
+    if len(s) <= n { return s }
+    return substr(s, len(s) - n, len(s))
+}
+
+func i2s(n) { return str(n) }

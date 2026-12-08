@@ -1,0 +1,65 @@
+// adapter — the built-in MFL adapter (PROTOCOL Part B). Invoked as
+//   matest adapter mfl list|run <file>        suite JSON in $MATEST_SUITE
+// Composes adapters/mfl/mtfw.src + suite srcs + the test file, runs it, and
+// relays framed events on stdout.
+
+func frame(e) { println("@@matest " + replace(json(e), "\"etype\":", "\"type\":")) }
+
+func adapter_main(lang, verb, file) {
+    if lang != "mfl" {
+        eprintln("unknown adapter: " + lang)
+        exit(80)
+    }
+    suite := parse(env("MATEST_SUITE"), Suite{})
+    if verb == "list" {
+        println("{\"protocol\":\"0.1\",\"adapter\":\"matest-mfl\",\"adapter_version\":\"" + matest_version() + "\",\"lang\":\"mfl\",\"dynamic\":true,\"granularity\":\"assertion\",\"tests\":[]}")
+        exit(0)
+    }
+    if verb != "run" {
+        eprintln("usage: matest adapter mfl list|run <file>")
+        exit(80)
+    }
+    mfl_run(file, suite)
+    exit(0)
+}
+
+func mfl_run(file, suite) {
+    frame(Ev{"hello", "", "", "", "", 0, "", "", 0, 0, "matest-mfl", matest_version(), "0.1", "mfl"})
+    mkdir(".matest")
+    mkdir(".matest/tmp")
+    tag := substr(sha256(file + str(now_ms()) + env("MATEST_SEED")), 0, 10)
+    fwp := ".matest/tmp/" + tag + ".fw.src"
+    prog := ".matest/tmp/" + tag + ".mfl"
+    write_file(fwp, mfl_fw())
+    mach := env("MACHIN")
+    if mach == "" { mach = "machin" }
+    cmd := mach + " encode " + sh_q(fwp)
+    for _, s := range glob_all(suite.srcs) { cmd = cmd + " " + sh_q(s) }
+    cmd = cmd + " " + sh_q(file) + " > " + sh_q(prog)
+    code, out, err := exec(cmd)
+    if code != 0 {
+        frame(Ev{"suite_error", "", "errored", "", "", 0, "compose failed: " + tail_str(err, 800), "", 0, 0, "", "", "", ""})
+        cleanup(fwp, prog)
+        frame(Ev{"done", "", "", "", "", 0, "", "", 0, 0, "", "", "", ""})
+        return
+    }
+    limit := parse_int(env("MATEST_FILE_TIMEOUT_S"))
+    if limit <= 0 { limit = 120 }
+    envs := ""
+    for _, k := range keys(suite.env) { envs = envs + k + "=" + sh_q(suite.env[k]) + " " }
+    code, out, err = exec(envs + "timeout " + str(limit) + " " + mach + " run " + sh_q(prog))
+    print(out)
+    if has_summary(out) == false {
+        msg := "no test_summary (exit " + str(code) + ")"
+        if code == 124 { msg = "timeout after " + str(limit) + "s" }
+        frame(Ev{"suite_error", "", "errored", "", "", 0, msg + ": " + tail_str(err, 800), "", 0, 0, "", "", "", ""})
+    }
+    cleanup(fwp, prog)
+    frame(Ev{"done", "", "", "", "", 0, "", "", 0, 0, "", "", "", ""})
+}
+
+func has_summary(out) { return contains(out, "\"event\":\"summary\"") }
+
+func cleanup(a, b) {
+    c, o, e := exec("rm -f " + sh_q(a) + " " + sh_q(b))
+}

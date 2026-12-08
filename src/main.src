@@ -1,0 +1,181 @@
+// matest — language-agnostic, agent-first test orchestrator. See docs/ and PROTOCOL.md.
+
+func matest_version() { return "0.1.0" }
+
+func fix(s) { return replace(s, "\"etype\":", "\"type\":") }
+
+func fail_exit(code, etype, msg, sugg, recov) {
+    println(fix(json(ErrDoc{false, ErrBody{code, etype, msg, recov, sugg}})))
+    eprintln("matest: " + msg)
+    exit(code)
+}
+
+func flag_val(a, name) {
+    i := 0
+    while i < len(a) {
+        if a[i] == name && i + 1 < len(a) { return a[i + 1] }
+        i = i + 1
+    }
+    return ""
+}
+
+func has_flag(a, name) {
+    for _, x := range a { if x == name { return true } }
+    return false
+}
+
+// positional args: everything that is not a flag or a flag's value.
+func positionals(a) {
+    out := []string{}
+    valued := make(map[string]bool)
+    for _, k := range []string{"--filter", "--seed", "--jobs", "--timeout-ms", "--config", "--executor"} { valued[k] = true }
+    i := 1
+    while i < len(a) {
+        x := a[i]
+        if has_prefix(x, "--") {
+            if has(valued, x) { i = i + 1 }
+        } else {
+            out = append(out, x)
+        }
+        i = i + 1
+    }
+    return out
+}
+
+func load_config(a) {
+    path := flag_val(a, "--config")
+    if path == "" { path = "matest.json" }
+    if !file_exists(path) {
+        fail_exit(80, "invalid_config", "no " + path + " (run `matest init`)", []string{"matest init"}, false)
+    }
+    raw := read_file(path)
+    if !json_valid(raw) { fail_exit(80, "invalid_config", path + " is not valid JSON", []string{}, false) }
+    c := parse(raw, Config{})
+    if len(c.suites) == 0 { fail_exit(80, "invalid_config", path + " declares no suites", []string{"matest init"}, false) }
+    return c
+}
+
+func selected(c, pos) {
+    files := []string{}
+    suites := []Suite{}
+    for _, s := range c.suites {
+        for _, f := range glob_all(s.tests) {
+            if !file_exists(f) { continue }
+            ok := len(pos) == 0
+            for _, p := range pos {
+                if f == p || has_prefix(f, p + "/") { ok = true }
+            }
+            if ok {
+                files = append(files, f)
+                suites = append(suites, s)
+            }
+        }
+    }
+    return files, suites
+}
+
+func cmd_list(a) {
+    c := load_config(a)
+    files, suites := selected(c, positionals(a))
+    out := []FileRes{}
+    i := 0
+    while i < len(files) {
+        out = append(out, FileRes{files[i], suites[i].lang, suites[i].name, "", 0, false, 0, 0, 0, 0, 0, 0, "", ""})
+        i = i + 1
+    }
+    println("{\"ok\":true,\"version\":\"0.1\",\"files\":" + json(out) + "}")
+}
+
+func cmd_run(a) {
+    c := load_config(a)
+    ex := flag_val(a, "--executor")
+    if ex == "" { ex = "local" }
+    if ex != "local" { fail_exit(80, "invalid_arguments", "executor " + ex + " is not available in this build (local only)", []string{"matest run --executor local"}, false) }
+    filt := flag_val(a, "--filter")
+    seed := parse_int(flag_val(a, "--seed"))
+    if flag_val(a, "--seed") == "" { seed = now_ms() % 1000000 }
+    jobs := parse_int(flag_val(a, "--jobs"))
+    if jobs <= 0 { jobs = c.jobs }
+    if jobs <= 0 { jobs = 4 }
+    tmo := parse_int(flag_val(a, "--timeout-ms"))
+    if tmo <= 0 { tmo = c.timeout_ms }
+    if tmo <= 0 { tmo = 5000 }
+    files, suites := selected(c, positionals(a))
+    if len(files) == 0 { fail_exit(92, "no_tests", "no test files matched", []string{"matest list"}, false) }
+    t0 := now_ms()
+    jobc := make(chan int)
+    resc := make(chan Outcome)
+    i := 0
+    while i < len(files) { jobc <- i  i = i + 1 }
+    w := 0
+    while w < jobs { jobc <- -1  w = w + 1 }
+    w = 0
+    self := args()[0]
+    while w < jobs {
+        go worker(jobc, resc, files, suites, seed, tmo, self, filt)
+        w = w + 1
+    }
+    outs := make([]Outcome, len(files))
+    n := 0
+    while n < len(files) {
+        o := <-resc
+        outs[o.idx] = o
+        eprintln(o.fr.status + "  " + o.fr.path + "  (" + str(o.fr.tests) + " tests, " + str(o.fr.ms) + " ms)")
+        n = n + 1
+    }
+    s := Summary{len(files), 0, 0, 0, 0, 0, 0, 0, 0}
+    frs := []FileRes{}
+    tests := []TestRes{}
+    matched := 0
+    for _, o := range outs {
+        frs = append(frs, o.fr)
+        for _, t := range o.tests { tests = append(tests, t) }
+        s.tests = s.tests + o.fr.tests
+        s.passed = s.passed + o.fr.passed
+        s.failed = s.failed + o.fr.failed
+        s.errored = s.errored + o.fr.errored
+        s.skipped = s.skipped + o.fr.skipped
+        matched = matched + o.fr.matched
+    }
+    s.ms = now_ms() - t0
+    if filt != "" && matched == 0 && s.errored == 0 {
+        fail_exit(92, "no_tests", "--filter matched no tests", []string{"matest list"}, false)
+    }
+    ok := s.failed == 0 && s.errored == 0
+    r := Result{ok, "0.1", "matest", "r_" + substr(sha256(str(t0) + str(seed)), 0, 12), seed, ex, s, frs, tests}
+    println(fix(json(r)))
+    if has_flag(a, "--human") {
+        for _, t := range tests {
+            eprintln("FAIL " + t.file + " :: " + t.name + " -- " + t.error.message)
+            eprintln("     repro: " + t.repro)
+        }
+    }
+    eprintln("matest: " + str(s.passed) + " passed, " + str(s.failed) + " failed, " + str(s.errored) + " errored, " + str(s.skipped) + " skipped in " + str(s.ms) + " ms")
+    if !ok { exit(90) }
+}
+
+func cmd_init() {
+    if file_exists("matest.json") { fail_exit(95, "already_exists", "matest.json already exists", []string{}, false) }
+    write_file("matest.json", "{\n  \"version\": \"0.1\",\n  \"suites\": [\n    {\"name\": \"unit\", \"lang\": \"mfl\", \"tests\": [\"tests/*_test.src\"], \"srcs\": [\"src/*.src\"]}\n  ],\n  \"timeout_ms\": 5000,\n  \"jobs\": 4\n}\n")
+    println("{\"ok\":true,\"wrote\":\"matest.json\"}")
+}
+
+func main() {
+    a := args()
+    if len(a) < 2 {
+        println(help_json())
+        exit(0)
+    }
+    c := a[1]
+    if c == "adapter" {
+        if len(a) < 5 { fail_exit(80, "invalid_arguments", "usage: matest adapter <lang> list|run <file>", []string{}, false) }
+        adapter_main(a[2], a[3], a[4])
+        return
+    }
+    rest := []string{}
+    i := 1
+    while i < len(a) { rest = append(rest, a[i])  i = i + 1 }
+    if c == "run" { cmd_run(rest) } else if c == "list" { cmd_list(rest) } else if c == "init" { cmd_init() } else if c == "guide" { println(guide_json()) } else if c == "help-json" || c == "--help-json" || c == "help" || c == "--help" { println(help_json()) } else if c == "version" || c == "--version" { println("{\"ok\":true,\"tool\":\"matest\",\"version\":\"" + matest_version() + "\"}") } else {
+        fail_exit(80, "invalid_arguments", "unknown command: " + c, []string{"matest help-json"}, false)
+    }
+}

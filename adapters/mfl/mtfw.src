@@ -1,0 +1,43 @@
+// mtfw — matest's drop-in replacement for framework/test.src.
+// Composed ahead of an MFL test file by `matest adapter mfl`; the test file is
+// unchanged. Every assertion becomes one framed protocol event (PROTOCOL B3).
+type MtEv struct { event string  name string  status string  expected string  actual string  passed int  failed int }
+
+var test_pass = 0
+var test_fail = 0
+
+func mt_frame(e) { println("@@matest " + json(e)) }
+
+func assert(cond, msg) {
+    if cond {
+        test_pass = test_pass + 1
+        mt_frame(MtEv{"test_end", msg, "passed", "", "", 0, 0})
+    } else {
+        test_fail = test_fail + 1
+        mt_frame(MtEv{"test_end", msg, "failed", "true", "false", 0, 0})
+    }
+}
+
+func assert_eq_int(got, want, name) {
+    if got == want {
+        test_pass = test_pass + 1
+        mt_frame(MtEv{"test_end", name, "passed", "", "", 0, 0})
+    } else {
+        test_fail = test_fail + 1
+        mt_frame(MtEv{"test_end", name, "failed", str(want), str(got), 0, 0})
+    }
+}
+
+func assert_eq_str(got, want, name) {
+    if got == want {
+        test_pass = test_pass + 1
+        mt_frame(MtEv{"test_end", name, "passed", "", "", 0, 0})
+    } else {
+        test_fail = test_fail + 1
+        mt_frame(MtEv{"test_end", name, "failed", want, got, 0, 0})
+    }
+}
+
+func test_summary() {
+    mt_frame(MtEv{"summary", "", "", "", "", test_pass, test_fail})
+}

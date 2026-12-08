@@ -1,0 +1,17 @@
+func main() {
+    assert(wild_match("*.src", "a.src"), "star suffix")
+    assert(!wild_match("*.src", "a.mfl"), "star suffix miss")
+    assert(wild_match("unit_*_test.src", "unit_cold_test.src"), "star middle")
+    assert(wild_match("*", ""), "star matches empty")
+    assert(!wild_match("a", ""), "literal vs empty")
+    assert_eq_str(sh_q("a'b"), "'a'\\''b'", "single-quote escaping")
+    assert_eq_str(test_id("f", "n"), test_id("f", "n"), "id stable")
+    assert(test_id("f", "n") != test_id("g", "n"), "id depends on file")
+    assert(test_id("f", "n") != test_id("f", "m"), "id depends on name")
+    assert_eq_int(len(test_id("f", "n")), 10, "id shape t_ + 8 hex")
+    assert_eq_str(tail_str("abcdef", 3), "def", "tail")
+    assert_eq_str(tail_str("ab", 3), "ab", "tail short")
+    assert(len(glob("src/*.src")) > 0, "glob finds sources")
+    assert_eq_int(len(glob("nothing/here.src")), 1, "literal passes through")
+    test_summary()
+}

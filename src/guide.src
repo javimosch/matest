@@ -1,0 +1,24 @@
+// guide + help-json, embedded (cli-guide-spec, cli-output-spec §4).
+
+func help_json() {
+    return "{\"version\":\"" + matest_version() + "\",\"output\":\"json\",\"commands\":{" +
+        "\"run\":{\"args\":[\"[paths...]\"],\"flags\":[\"--filter <id|glob>\",\"--seed <n>\",\"--jobs <n>\",\"--timeout-ms <n>\",\"--config <file>\",\"--executor local\",\"--human\"],\"auth\":false}," +
+        "\"list\":{\"args\":[\"[paths...]\"],\"flags\":[\"--config <file>\"],\"auth\":false}," +
+        "\"init\":{\"args\":[],\"flags\":[],\"auth\":false}," +
+        "\"guide\":{\"args\":[],\"flags\":[],\"auth\":false}," +
+        "\"help-json\":{\"args\":[],\"flags\":[],\"auth\":false}," +
+        "\"version\":{\"args\":[],\"flags\":[],\"auth\":false}}," +
+        "\"exit_codes\":{\"0\":\"all tests passed\",\"80\":\"invalid arguments or config\",\"90\":\"one or more tests failed or errored\",\"92\":\"no tests matched\",\"100\":\"executor unavailable\",\"110\":\"internal or adapter protocol violation\"}," +
+        "\"env\":[\"MACHIN\",\"MATEST_FILE_TIMEOUT_S\"]}"
+}
+
+func guide_json() {
+    return "{\"matest\":\"language-agnostic test orchestrator\",\"one_liner\":\"Run each test file through a per-language adapter, get one JSON verdict and a runnable repro per failure.\"," +
+        "\"model\":{\"suite\":\"a lang + test globs + srcs, declared in matest.json\",\"adapter\":\"per-language executable speaking the framed @@matest protocol on stdout\",\"result\":\"one JSON document on stdout; failures carry a repro command\"}," +
+        "\"loop\":[\"matest init\",\"matest list\",\"matest run\",\"read tests[] on exit 90\",\"run tests[].repro\",\"fix\",\"matest run\"]," +
+        "\"concepts\":{\"exit_90\":\"tests failed; the result document is on stdout and is the answer, do not retry\",\"exit_92\":\"nothing matched; never a silent green\",\"granularity\":\"the MFL adapter reports one test per assertion name; duplicates get ' #n'\",\"ids\":\"t_<8 hex> of sha256(file NUL name)\"}," +
+        "\"commands\":{\"run\":\"matest run [paths] [--filter id|glob] [--seed n] [--jobs n] [--timeout-ms n] [--human]\",\"list\":\"matest list [paths]\",\"init\":\"write a matest.json skeleton\"}," +
+        "\"examples\":[{\"goal\":\"run everything\",\"do\":\"matest run\"},{\"goal\":\"re-run one failure\",\"do\":\"the repro string in tests[]\"}]," +
+        "\"gotchas\":[\"stdout is data only; progress is on stderr\",\"MFL adapter needs `machin` on PATH (or $MACHIN)\",\"--executor cell, caching, shards: not in this build\"]," +
+        "\"version\":\"" + matest_version() + "\",\"see_also\":[\"PROTOCOL.md\",\"docs/ROADMAP.md\"]}"
+}

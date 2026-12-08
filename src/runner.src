@@ -1,0 +1,98 @@
+// runner — discovery, scheduling, frame parsing, result assembly.
+
+func ev_of(line) { return parse(substr(line, 9, len(line)), Ev{}) }
+
+func sel_match(filt, id, name) {
+    if filt == "" { return true }
+    return id == filt || wild_match(filt, name)
+}
+
+// run_file executes one test file through its adapter -> (FileRes, []TestRes).
+// Only failed/errored tests are returned; passes are counted.
+func run_file(path, suite, seed, tmo, self, filt) {
+    t0 := now_ms()
+    adapter := suite.adapter
+    if adapter == "" { adapter = sh_q(self) + " adapter " + suite.lang }
+    cmd := "MATEST_SUITE=" + sh_q(json(suite)) + " MATEST_SEED=" + str(seed) + " MATEST_TIMEOUT_MS=" + str(tmo) + " MATEST_FILTER=" + sh_q(filt) + " MATEST_PROTOCOL=0.1 " + adapter + " run " + sh_q(path)
+    code, out, err := exec(cmd)
+    fr := FileRes{path, suite.lang, suite.name, "passed", 0, false, 0, 0, 0, 0, 0, 0, "", ""}
+    tests := []TestRes{}
+    seen := make(map[string]int)
+    helloed := false
+    done := false
+    other := ""
+    for _, line := range split(out, "\n") {
+        if !has_prefix(line, "@@matest ") {
+            if len(line) > 0 { other = other + line + "\n" }
+            continue
+        }
+        e := ev_of(line)
+        if e.event == "hello" {
+            helloed = true
+            if e.protocol != "0.1" {
+                fr.errored = fr.errored + 1
+                tests = append(tests, bad_test(path, seed, "adapter_protocol", "protocol mismatch: adapter speaks " + e.protocol))
+            }
+        }
+        if e.event == "test_end" {
+            nm := e.name
+            n := 1
+            if has(seen, nm) { n = seen[nm] + 1 }
+            seen[nm] = n
+            if n > 1 { nm = nm + " #" + str(n) }
+            id := test_id(path, nm)
+            if sel_match(filt, id, nm) {
+                fr.matched = fr.matched + 1
+                fr.tests = fr.tests + 1
+                if e.status == "failed" || e.status == "errored" {
+                    if e.status == "failed" { fr.failed = fr.failed + 1 } else { fr.errored = fr.errored + 1 }
+                    msg := "expected " + e.expected + ", got " + e.actual
+                    if e.message != "" { msg = e.message }
+                    tests = append(tests, TestRes{id, path, nm, e.status, e.ms, TErr{msg, e.expected, e.actual, e.location, "assertion"}, repro_cmd(path, id, seed)})
+                } else if e.status == "skipped" {
+                    fr.skipped = fr.skipped + 1
+                } else {
+                    fr.passed = fr.passed + 1
+                }
+            }
+        }
+        if e.event == "suite_error" {
+            fr.errored = fr.errored + 1
+            tests = append(tests, bad_test(path, seed, "suite_error", e.message))
+        }
+        if e.event == "done" { done = true }
+    }
+    if !helloed || !done {
+        fr.errored = fr.errored + 1
+        tests = append(tests, bad_test(path, seed, "adapter_crash", "adapter exited " + str(code) + " before done; stderr: " + tail_str(err, 600)))
+    }
+    if fr.failed > 0 || fr.errored > 0 {
+        fr.status = "failed"
+        fr.stdout = tail_str(other, 2000)
+        fr.stderr = tail_str(err, 1000)
+    }
+    fr.ms = now_ms() - t0
+    return fr, tests
+}
+
+func bad_test(path, seed, etype, msg) {
+    id := test_id(path, "<file>")
+    return TestRes{id, path, "<file>", "errored", 0, TErr{msg, "", "", "", etype}, "matest run " + sh_q(path) + " --seed " + str(seed) + " --executor local"}
+}
+
+func repro_cmd(path, id, seed) {
+    return "matest run " + sh_q(path) + " --filter " + id + " --seed " + str(seed) + " --executor local"
+}
+
+// worker: pulls file indices off jobc until a negative sentinel. (Channels are
+// unbounded, so concurrency is bounded by the number of workers, not by a semaphore.)
+type Outcome struct { idx int  fr FileRes  tests []TestRes }
+
+func worker(jobc, resc, paths, suites, seed, tmo, self, filt) {
+    for {
+        i := <-jobc
+        if i < 0 { break }
+        fr, ts := run_file(paths[i], suites[i], seed, tmo, self, filt)
+        resc <- Outcome{i, fr, ts}
+    }
+}

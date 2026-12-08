@@ -190,13 +190,14 @@ code. A minimal adapter is meant to be under ~200 lines.
 ## B1. Invocation
 
 ```
-<adapter> list <file> [--suite-json <json>]   # → one JSON document on stdout
-<adapter> run  <file> [--suite-json <json>]   # → framed events on stdout (B3)
+<adapter> list <file>   # → one JSON document on stdout
+<adapter> run  <file>   # → framed events on stdout (B3)
 ```
 
-`--suite-json` carries the matching `suites[]` entry (A6). The environment
+The matching `suites[]` entry (A6) is passed as JSON in `MATEST_SUITE`
+(an env var, not an argument, to avoid shell-quoting). The environment also
 contains `MATEST_PROTOCOL=0.1`, `MATEST_SEED`, `MATEST_TIMEOUT_MS`,
-`MATEST_FILTER` (a test id or glob, may be empty), `MATEST_SNAPSHOT_DIR`,
+`MATEST_FILTER` (a test id or glob, may be empty; a hint — adapters MAY ignore it, the runner always applies the filter to results), `MATEST_SNAPSHOT_DIR`,
 `MATEST_UPDATE_SNAPSHOTS` (`0|1`) and `CI` if set.
 
 ## B2. `list`
@@ -205,6 +206,11 @@ contains `MATEST_PROTOCOL=0.1`, `MATEST_SEED`, `MATEST_TIMEOUT_MS`,
 {"protocol":"0.1","adapter":"matest-mfl","adapter_version":"a1b2c3d4e5f6",
  "lang":"mfl","tests":[{"name":"uq_pairs_ops","location":"tests/unit_query_test.src:5","skip":false}]}
 ```
+
+An adapter whose tests are only known by running them (the MFL adapter: one
+test per assertion) returns `"dynamic": true` and `"tests": []`; `matest list`
+then lists files only. It MAY also report `"granularity"` (`"assertion"` or
+`"test"`).
 
 Exit `0`. If the file cannot be parsed, exit `80` with a cli-output error body.
 
@@ -225,10 +231,16 @@ except 0/1/2 (`close_range`), so a pre-opened pipe or socket cannot survive the
 jail; and a cell jail has only loopback. stdout/stdin is the one transport that
 works in every executor.
 
-- Any stdout line not starting with `@@matest ` is the test's own output and is
-  attributed to the currently running test (`output.stdout`). stderr likewise.
+- Any stdout line not starting with `@@matest ` is the test's own output. An
+  adapter that can attribute it to a test does (`output.stdout`); one that cannot
+  (granularity `assertion`) leaves it at file level (`files[].stdout`, kept only
+  for files that did not pass, last 2 KB). stderr likewise.
 - If the language runtime makes it hard to separate, the adapter SHOULD `dup`
   the original stdout at startup and write events only to the duplicate.
+- Duplicate test names within a file are made unique by the runner (`name #2`).
+- A `summary` event (`passed`, `failed`) MAY be emitted by in-program frameworks;
+  the runner ignores it, and treats its absence as a `suite_error` only via the
+  adapter (the MFL adapter emits `suite_error` when a program ends without one).
 - Event kinds the adapter emits: `hello` (first, mandatory), `test_start`,
   `test_end`, `suite_error` (file-level failure before/between tests, e.g. a
   syntax error — counts as `errored`), `done` (last, mandatory).

@@ -1,0 +1,4 @@
+{ "name": "jest-compat-fixture", "private": true,
+  "jest": { "testEnvironment": "node", "roots": ["<rootDir>/__tests__"], "setupFilesAfterEnv": ["<rootDir>/setup.js"],
+    "moduleNameMapper": { "^@lib/(.*)$": "<rootDir>/src/lib/$1" }, "moduleDirectories": ["node_modules", "src"],
+    "clearMocks": true, "restoreMocks": true, "transform": {}, "maxWorkers": 2 } }

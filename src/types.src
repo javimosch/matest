@@ -13,3 +13,4 @@ type Result struct { ok bool  version string  tool string  run_id string  seed i
 
 type ErrBody struct { code int  etype string  message string  recoverable bool  suggestions []string }
 type ErrDoc struct { ok bool  error ErrBody }
+type JestInfo struct { ok bool  error string  from string  files []string  jobs int  timeout_ms int  unsupported []string }

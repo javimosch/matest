@@ -6,6 +6,29 @@ A language-agnostic, agent-first test orchestrator, written in [machin](https://
 It runs each test file through a per-language adapter and returns **one JSON verdict** on stdout, with a
 runnable `repro` for every failure. Site: [javimosch.github.io/matest](https://javimosch.github.io/matest/).
 
+## A drop-in for jest
+
+In a jest project, replace `jest` with `matest jest` in package.json. Nothing else changes: matest reads the
+jest config and the common jest flags, and your test files run as they are.
+
+```json
+"scripts": { "test": "matest jest", "test:one": "matest jest -i -t 'parses dates'" }
+```
+
+**Checked, not hoped:** a private production Node codebase (408 test files, 9,412 tests; 280 files
+use `jest.mock`, 188 `jest.spyOn`, 42 supertest, 10 an in-memory MongoDB, 8 fake timers) was run file by file under
+jest 29.7 and under matest. Every test had the same outcome under both. `conformance/jest-compat.sh`
+replays a feature fixture against outcomes recorded from real jest.
+
+What is covered: `jest.mock` with factories, `__mocks__`, automocks and virtual mocks; `doMock`, `unmock`,
+`requireActual`, `resetModules`, `isolateModules`; the full `jest.fn` API; modern fake timers; every common
+matcher, asymmetric matchers, `expect.extend` and `expect.assertions`; `.only`, `.each` tables, `done`
+callbacks; config keys `roots`, `testMatch`, `setupFilesAfterEnv`, `moduleNameMapper`, `clearMocks`,
+`restoreMocks`, `maxWorkers`, `testTimeout` and more.
+
+**Not yet:** coverage (`--coverage` and thresholds), snapshots, jsdom, `projects`, and transforms other than
+node's own TypeScript type stripping. A project that relies on one of those keeps jest for it.
+
 ## ~16× faster than jest at equal parallelism
 
 200 JavaScript test files × 10 trivial tests, 4 workers, median of 3 runs on a shared 8-core Linux container (2026-12-08):
@@ -21,9 +44,9 @@ runnable `repro` for every failure. Site: [javimosch.github.io/matest](https://j
 
 How: in warm mode, each job keeps one node process alive and runs each test file in a fresh `vm` context, which is jest's own isolation model. The `require` cache is cleared between files, and ESM files run in a worker thread. All 2,000 tests were verified to run, and a test broken on purpose was caught with its location.
 
-**Caveats.** These are trivial tests, so the win comes from removing per-file startup; on tests that do real work the ratio shrinks. The JS core has fewer features than jest: no transforms, module mocks, fake timers, jsdom, snapshots or `.only`. Modules loaded with `require` run in the main context, which is slightly weaker isolation than jest's. This is one run on a shared host. Details and a reproduction recipe are in [docs/BENCH.md](docs/BENCH.md).
+**Caveats.** These are trivial tests, so the win comes from removing per-file startup; on tests that do real work the ratio shrinks. These numbers predate the jest drop-in runtime (v0.8.0), which builds jest's full environment for every file and costs about 1.3–1.5× more per trivial file. This is one run on a shared host. Details and a reproduction recipe are in [docs/BENCH.md](docs/BENCH.md).
 
-**Status: v0.7.0, experimental.** It has MFL, C, JS and PHP adapters; local, cell and colony executors; `--shard`; an opt-in cache; and `watch`. See [docs/ROADMAP.md](docs/ROADMAP.md).
+**Status: v0.8.0, experimental.** It has MFL, C, JS (jest drop-in) and PHP adapters; local, cell and colony executors; `--shard`; an opt-in cache; and `watch`. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ```sh
 ./build.sh                       # needs machin + a C compiler -> ./matest
@@ -45,7 +68,7 @@ Exit codes: `0` green · `90` tests failed/errored · `92` nothing matched · `8
 C tests: `#include "matest.h"` (printed by the adapter into the scratch dir), `MT_TEST(name) { MT_EXPECT_EQ_INT(a, b); }`; suite keys `srcs`, `cflags`, `ldflags`.
 Verify a build: `conformance/run.sh ./matest`.
 
-JS tests: `lang: js` runs plain `*.test.js` with a Jest-compatible core (no module mocks, fake timers, jsdom, snapshots or `.only`).
+JS tests: `lang: js` suites, or no matest.json at all in a jest project (see above). Check the drop-in with `conformance/jest-compat.sh ./matest`.
 
 PHP tests: `describe/test/test_skip/test_todo/test_each/expect(...)->toBe(...)` (PHP 5.6+).
 

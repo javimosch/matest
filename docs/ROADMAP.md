@@ -56,7 +56,28 @@ On CT 203, 200 files × 10 trivial tests at 4 workers: **matest 85 ms vs jest 13
 (~16×)**, all 2000 tests verified to run; see [BENCH.md](BENCH.md) for the caveats
 (trivial tests, fewer features, required modules evaluated in the main realm).
 
+## M7 — jest drop-in — **v0.8.0**
+`matest jest [jest flags]` runs a jest project unchanged. It reads the jest config (jest.config.* or
+package.json `"jest"`: roots, testMatch/testRegex, testPathIgnorePatterns, setupFiles(AfterEnv),
+moduleNameMapper, moduleDirectories, modulePaths, clear/reset/restoreMocks, testTimeout, maxWorkers,
+fakeTimers, globals) and maps common jest flags (`-i`, `-t`, `-w`, `-c`, `--testPathPattern`,
+`--testTimeout`, `--passWithNoTests`). The JS runtime now does what jest-runtime does: its own
+CommonJS module registry per test file, so `jest.mock` (factories, `__mocks__`, automocks, virtual
+mocks), `doMock`/`unmock`/`requireActual`/`resetModules`/`isolateModules` work; `jest.mock` calls are
+hoisted unless the project turned babel-jest off. Also: the full `jest.fn` API, modern fake timers
+(incl. the async variants and `setSystemTime`), the full matcher set with asymmetric matchers,
+`expect.extend`, `expect.assertions`, `.only`, `.each` tables, `done` callbacks, `test.failing`.
+jest's environment details are reproduced where code depends on them: `JEST_WORKER_ID`, a per-file
+`process.env`, node's own `Buffer`/`Uint8Array`, an inert `require.cache`, and `import()` rejecting
+without `--experimental-vm-modules`.
+**Verified differentially:** a private production Node codebase, 408 test files and 9,412 tests,
+run file by file under jest 29.7 and matest: every test has the same outcome (pass, fail or skip).
+`conformance/jest-compat.sh` replays a fixture against outcomes recorded from real jest.
+Not yet: coverage (`--coverage`, thresholds), snapshots, jsdom, `projects`, transforms (TS is
+type-stripped by node, nothing else), ESM `jest.mock`.
+
 ## Still open
+- jest drop-in: coverage + thresholds, snapshots, jsdom, `projects`, custom transforms.
 - `update` (cli-update-spec): needs a public `/version` endpoint serving `{version, download, sha256}`;
   GitHub releases alone do not provide that shape. `telemetry`: needs a collector URL. Both need a hosting decision.
 - JS: snapshots, `.only`, module mocks. PHP: mocks, per-test timeouts.

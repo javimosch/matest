@@ -1,0 +1,277 @@
+{
+ "jest": "29.7.0",
+ "numPassedTests": 35,
+ "numFailedTests": 3,
+ "testResults": [
+  {
+   "name": "expect.test.js",
+   "message": "",
+   "assertionResults": [
+    {
+     "ancestorTitles": [
+      "matchers"
+     ],
+     "title": "equality",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "matchers"
+     ],
+     "title": "asymmetric",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "matchers"
+     ],
+     "title": "throws",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "matchers"
+     ],
+     "title": "assertions count",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "matchers"
+     ],
+     "title": "fails on purpose",
+     "status": "failed"
+    },
+    {
+     "ancestorTitles": [
+      "matchers"
+     ],
+     "title": "setup ran",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "add(1, 1) = 2",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "add(2, 3) = 5",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "table 1 + 2",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "table 4 + 5",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "each describe x"
+     ],
+     "title": "has value",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "each describe y"
+     ],
+     "title": "has value",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "skipped",
+     "status": "pending"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "later",
+     "status": "todo"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "done callback",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "known failure",
+     "status": "passed"
+    }
+   ]
+  },
+  {
+   "name": "hooks.test.js",
+   "message": "",
+   "assertionResults": [
+    {
+     "ancestorTitles": [
+      "outer"
+     ],
+     "title": "one",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "outer",
+      "inner"
+     ],
+     "title": "two",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "broken beforeAll"
+     ],
+     "title": "is reported failed",
+     "status": "failed"
+    },
+    {
+     "ancestorTitles": [
+      "only applies"
+     ],
+     "title": "third",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "timeout",
+     "status": "failed"
+    }
+   ]
+  },
+  {
+   "name": "mocks.test.js",
+   "message": "",
+   "assertionResults": [
+    {
+     "ancestorTitles": [],
+     "title": "manual __mocks__ mock",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "clearMocks between tests",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "virtual mock from setup",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "builtin mock with factory",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "mock fn api",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "spyOn + restore",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "restoreMocks restored the spy",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "automock + requireActual",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "isolateModules gives fresh instances",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "require.cache is inert, like jest",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "process.env is per file",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "relative virtual mock is shared by absolute path",
+     "status": "passed"
+    }
+   ]
+  },
+  {
+   "name": "timers.test.js",
+   "message": "",
+   "assertionResults": [
+    {
+     "ancestorTitles": [
+      "fake timers"
+     ],
+     "title": "advanceTimersByTime",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "fake timers"
+     ],
+     "title": "intervals and runOnlyPendingTimers",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "fake timers"
+     ],
+     "title": "setSystemTime and Date",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "fake timers"
+     ],
+     "title": "async timers",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "fake timers"
+     ],
+     "title": "runAllTimers",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "real timers again",
+     "status": "passed"
+    }
+   ]
+  },
+  {
+   "name": "only.test.js",
+   "message": "",
+   "assertionResults": [
+    {
+     "ancestorTitles": [],
+     "title": "the only one",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "not run",
+     "status": "pending"
+    }
+   ]
+  }
+ ]
+}

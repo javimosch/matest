@@ -17,14 +17,15 @@ func run_file(path, suite, seed, tmo, self, filt, ex, stage) {
     cmd := envp + adapter + " run " + sh_q(path)
     scratch := ""
     if ex == "cell" {
-        sc, so, se := exec("mktemp -d")
-        scratch = trim(so)
+        mkdir(".matest")
+        mkdir(".matest/run")
+        scratch = env("PWD") + "/.matest/run/" + substr(sha256(path + str(now_ms()) + str(seed)), 0, 12)
+        mkdir(scratch)
         inner := "/mt/matest adapter " + suite.lang
         if suite.adapter != "" { inner = suite.adapter }
         cmd = envp + "cell run --quiet --no-audit --net none --workdir /work --bind " + sh_q(env("PWD")) + ":/work:ro --bind " + sh_q(scratch) + ":/scratch:rw --bind " + sh_q(stage) + ":/mt:ro --env MATEST_SUITE --env MATEST_SEED --env MATEST_TIMEOUT_MS --env MATEST_FILTER --env MATEST_PROTOCOL --env-set MACHIN=/mt/machin --env-set MATEST_SCRATCH=/scratch --env-set TMPDIR=/tmp -- " + inner + " run " + sh_q(path)
     }
     code, out, err := exec(cmd)
-    if scratch != "" { rc, ro, re := exec("rm -rf " + sh_q(scratch)) }
     fr := FileRes{path, suite.lang, suite.name, "passed", 0, false, 0, 0, 0, 0, 0, 0, "", ""}
     tests := []TestRes{}
     seen := make(map[string]int)

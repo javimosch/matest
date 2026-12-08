@@ -3,3 +3,4 @@
 /.matest/
 /matest-v*
 SHA256SUMS.txt
+.matest/

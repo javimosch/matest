@@ -1,5 +1,5 @@
 #!/bin/sh
-# setup-js.sh DIR — node + jest + vitest into DIR (throwaway; rm -rf DIR afterwards).
+# setup-js.sh DIR — node + jest + vitest into DIR (throwaway dir; remove it by hand with a literal path).
 set -e
 D=$1; mkdir -p "$D/js"; cd "$D"
 V=$(curl -fsS https://nodejs.org/dist/latest-v22.x/ | grep -o 'node-v[0-9.]*-linux-x64.tar.xz' | head -1)

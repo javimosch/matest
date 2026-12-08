@@ -128,8 +128,10 @@ func cmd_run(a) {
         mc, mo, me := exec("command -v machin")
         mach := env("MACHIN")
         if mach == "" { mach = trim(mo) }
-        sc, so, se := exec("mktemp -d")
-        stage = trim(so)
+        mkdir(".matest")
+        mkdir(".matest/run")
+        stage = env("PWD") + "/.matest/run/stage"
+        mkdir(stage)
         xc, xo, xe := exec("cp " + sh_q(args()[0]) + " " + sh_q(stage + "/matest") + " && cp " + sh_q(mach) + " " + sh_q(stage + "/machin"))
         if xc != 0 { fail_exit(110, "internal", "cannot stage binaries: " + xe, []string{}, false) }
     }
@@ -189,7 +191,8 @@ func cmd_run(a) {
         matched = matched + o.fr.matched
     }
     s.ms = now_ms() - t0
-    if stage != "" { rc, ro, re := exec("rm -rf " + sh_q(stage)) }
+    // literal paths only (never rm a variable): scratch for every file lives under these two
+    rc, ro, re := exec("rm -rf .matest/run .matest/tmp")
     if filt != "" && matched == 0 && s.errored == 0 {
         fail_exit(92, "no_tests", "--filter matched no tests", []string{"matest list"}, false)
     }

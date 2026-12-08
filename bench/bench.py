@@ -19,12 +19,10 @@ def scen(name, cmd, cwd, env=None, pre=None):
         t, rc = run(cmd, cwd, env); ms.append(t)
     return {"scenario": name, "cmd": cmd, "median_ms": round(statistics.median(ms)), "runs_ms": [round(x) for x in ms], "exit": rc}
 out = []
-def clean(d):
-    return lambda: subprocess.run(f"rm -rf {d}/.matest", shell=True)
 c, n, j = corpus + "/c", corpus + "/noop", corpus + "/js"
-out.append(scen("matest noop adapter, local (orchestrator overhead)", f"{M} run", n, pre=clean(n)))
-out.append(scen("matest C adapter, local (cc compile + run)", f"{M} run", c, pre=clean(c)))
-out.append(scen("matest C adapter, cell (one jail per file)", f"{M} run --executor cell", c, pre=clean(c)))
+out.append(scen("matest noop adapter, local (orchestrator overhead)", f"{M} run", n))
+out.append(scen("matest C adapter, local (cc compile + run)", f"{M} run", c))
+out.append(scen("matest C adapter, cell (one jail per file)", f"{M} run --executor cell", c))
 run(f"{M} run --cache", c)
 out.append(scen("matest C adapter, warm cache (--cache, nothing changed)", f"{M} run --cache", c))
 if tools:

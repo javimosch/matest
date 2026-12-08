@@ -10,7 +10,7 @@ EXECS="local"; command -v cell >/dev/null && EXECS="local cell"
 for ex in $EXECS; do
   for lang in mfl c; do
     echo "== $lang / $ex"
-    cd "$HERE/fixtures/$lang"; O=$(mktemp)
+    cd "$HERE/fixtures/$lang"; mkdir -p .matest; O=.matest/o.json
     "$M" run --executor $ex > "$O" 2>/dev/null; rc=$?
     chk "failing run exits 90" $rc 90
     chk "ok is false" "$(val $O "d['ok']")" False
@@ -29,11 +29,15 @@ for ex in $EXECS; do
     eval "$R" > "$O.2" 2>/dev/null; chk "repro re-runs and fails the same test" "$(val $O.2 "d['tests'][0]['id']")" "$id"
     "$M" run --executor $ex --filter nomatch_zzz tests/$(ls tests | head -1) > /dev/null 2>&1; rc=$?
     chk "filter matching nothing exits 92" $rc 92
-    rm -f "$O" "$O.2"
+    rm -rf .matest
   done
 done
+echo "== concurrency (c, 60 files, 8 jobs: shared-header race regression)"
+cd "$HERE/fixtures/c"; mkdir -p .matest; python3 "$HERE/../bench/gen.py" 60 3 .matest/corpus > /dev/null
+cd .matest/corpus/c; "$M" run --jobs 8 > /dev/null 2>&1; chk "60 concurrent C files all pass" $? 0
+cd "$HERE/fixtures/c"; rm -rf .matest
 echo "== cache + shard (mfl)"
-cd "$HERE/fixtures/mfl"; rm -rf .matest/cache; O=$(mktemp)
+cd "$HERE/fixtures/mfl"; rm -rf .matest/cache; mkdir -p .matest; O=.matest/o.json
 "$M" run tests/pass_test.src --cache > /dev/null 2>&1
 "$M" run tests/pass_test.src --cache > "$O" 2>/dev/null
 chk "second run is a cache hit" "$(val $O "d['summary']['cached']")" 2
@@ -43,5 +47,5 @@ chk "--no-cache bypasses" "$(val $O "d['summary']['cached']")" 0
 chk "failing files are never cached" "$(val $O "[f['cached'] for f in d['files'] if f['path'].endswith('a_test.src')][0]")" False
 TOT=0; for i in 1 2 3; do "$M" run --shard $i/3 > "$O" 2>/dev/null; TOT=$((TOT + $(val $O "d['summary']['files']"))); done
 chk "3 shards partition the 4 files" $TOT 4
-rm -rf .matest "$O"
+rm -rf .matest
 echo "$N checks, $FAIL failed"; [ $FAIL -eq 0 ]

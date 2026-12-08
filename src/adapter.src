@@ -31,11 +31,9 @@ func adapter_main(lang, verb, file) {
     tag := substr(sha256(file + str(now_ms()) + env("MATEST_SEED")), 0, 10)
     base := sd + "/tmp/" + tag
     bin := base + ".bin"
-    junk := base + ".*"
     ok := false
-    if lang == "mfl" { ok = build_mfl(file, suite, base, bin) } else { ok = build_c(file, suite, sd + "/tmp", bin) }
+    if lang == "mfl" { ok = build_mfl(file, suite, base, bin) } else { ok = build_c(file, suite, base + ".inc", bin) }
     if ok { run_built(bin, suite) }
-    cleanup(junk)
     frame(ev_plain("done"))
     exit(0)
 }
@@ -65,6 +63,7 @@ func build_mfl(file, suite, base, bin) {
 }
 
 func build_c(file, suite, tmpdir, bin) {
+    mkdir(tmpdir)
     write_file(tmpdir + "/matest.h", c_hdr())
     cc := env("CC")
     if cc == "" { cc = "cc" }
@@ -91,10 +90,6 @@ func run_built(bin, suite) {
         if code == 124 { msg = "timeout after " + str(limit) + "s" }
         frame(ev_err(msg + ": " + tail_str(err, 800)))
     }
-}
-
-func cleanup(pat) {
-    c, o, e := exec("rm -f " + pat)
 }
 
 func bin_path(b) {

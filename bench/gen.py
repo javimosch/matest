@@ -15,6 +15,7 @@ for i in range(N):
       "".join(f"MT_TEST(t{j}) {{ MT_EXPECT_EQ_INT(add({j}, {j}), {2*j}); }}\n" for j in range(M)))
     w(f"{OUT}/js/tests/t_{n}.test.js", "const add = (a, b) => a + b;\n" +
       "".join(f"test('t{j}', () => {{ expect(add({j}, {j})).toBe({2*j}); }});\n" for j in range(M)))
+w(f"{OUT}/js/package.json", '{"name":"bench","version":"0.0.0"}\n')
 w(f"{OUT}/c/src/add.c", "int add(int a, int b) { return a + b; }\n")
 w(f"{OUT}/c/matest.json", '{"version":"0.1","suites":[{"name":"c","lang":"c","tests":["tests/*_test.c"],"srcs":["src/add.c"]}],"jobs":8}\n')
 w(f"{OUT}/noop/matest.json", '{"version":"0.1","suites":[{"name":"noop","lang":"noop","tests":["tests/*.noop"],"srcs":[],"adapter":"' + here + '/noop-adapter.sh"}],"jobs":8}\n')

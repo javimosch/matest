@@ -1,6 +1,6 @@
 // matest — language-agnostic, agent-first test orchestrator. See docs/ and PROTOCOL.md.
 
-func matest_version() { return "0.9.0" }
+func matest_version() { return "0.10.0" }
 
 func fix(s) { return replace(s, "\"etype\":", "\"type\":") }
 
@@ -28,7 +28,7 @@ func has_flag(a, name) {
 func positionals(a) {
     out := []string{}
     valued := make(map[string]bool)
-    for _, k := range []string{"--filter", "--seed", "--jobs", "--timeout-ms", "--config", "--executor", "--kind", "--context", "--shard", "--shards", "--deadline-ms", "--interval-ms", "--max-runs", "--jest-config", "--coverage-dir"} { valued[k] = true }
+    for _, k := range []string{"--filter", "--seed", "--jobs", "--timeout-ms", "--config", "--executor", "--kind", "--context", "--shard", "--shards", "--deadline-ms", "--interval-ms", "--max-runs", "--jest-config", "--coverage-dir", "--coverage-provider"} { valued[k] = true }
     i := 1
     while i < len(a) {
         x := a[i]
@@ -118,7 +118,8 @@ func jest_args(r) {
             o = append(o, "--coverage-dir")
             o = append(o, v)
         } else if k == "--coverageProvider" {
-            if v != "v8" { eprintln("matest: coverage is always measured with V8 (jest's --coverageProvider=v8); babel/istanbul numbers can differ") }
+            o = append(o, "--coverage-provider")
+            o = append(o, v)
         } else if k == "--passWithNoTests" {
             o = append(o, "--pass-with-no-tests")
         } else if k == "--json" || k == "--ci" || k == "--forceExit" || k == "--detectOpenHandles" || k == "--verbose" || k == "--silent" || k == "--colors" || k == "--no-colors" || k == "--runTestsByPath" || k == "--watchAll" || k == "--no-watchman" || k == "--no-cache" || k == "--useStderr" || k == "--logHeapUsage" || k == "--errorOnDeprecated" || k == "--expand" {
@@ -239,6 +240,7 @@ func cmd_run(a) {
                 if len(keys(c.suites[k].env)) == 0 { c.suites[k].env = make(map[string]string) }
                 c.suites[k].env["MATEST_COVERAGE_DIR"] = cov_dir
                 c.suites[k].env["MATEST_COV_RUN"] = cov_run
+                if flag_val(a, "--coverage-provider") != "" { c.suites[k].env["MATEST_COVERAGE_PROVIDER"] = flag_val(a, "--coverage-provider") }
             }
             k = k + 1
         }

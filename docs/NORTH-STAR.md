@@ -13,7 +13,7 @@ How we know we are getting there — each is a measurable gate, not a feeling:
 | Isolation is cheap | `--executor cell`: per-file jail overhead < 15 ms over a plain fork, measured on pve2 203 | **met in v0.3.0**: ≈ 3 ms per file on CT 203 (shared host; see BENCH.md) |
 | Speed, stated precisely | on a fixed corpus, per-phase numbers vs Jest/Vitest published with the command to reproduce | **met in v0.7.0**: JS warm mode 85 ms vs jest 1385 ms at equal parallelism on 200 trivial files (BENCH.md, with caveats) |
 | Distribution | one run sharded across colony nodes, results identical to local | **met in v0.4.1** on one node, locally and on pve2 CT 203 (`conformance/colony.sh`); multi-node needs a shared repo path, not yet exercised on a real second node |
-| Drop-in for jest | a real jest project runs with `matest jest` and every test has the same outcome as under jest | **met in v0.8.0** on a private 408-file, 9,412-test Node codebase ; coverage identical to jest --coverageProvider=v8 since v0.9.0 (no snapshots yet) |
+| Drop-in for jest | a real jest project runs with `matest jest` and every test has the same outcome as under jest | **met in v0.8.0** on a private 408-file, 9,412-test Node codebase ; coverage identical to jest for both providers since v0.10.0 (no snapshots yet) |
 | Language-agnostic for real | the same protocol passes the golden adapter suite for MFL, C, JS, PHP | **met in v0.6.0**: MFL, C, JS and PHP pass the same golden suite (81 checks) under local and cell executors |
 
 Anti-goals we will refuse even if asked: a dependency-graph cache that guesses,

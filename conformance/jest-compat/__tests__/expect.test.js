@@ -58,3 +58,4 @@ test.skip('skipped', () => { throw new Error('no'); });
 test.todo('later');
 test('done callback', (done) => { setTimeout(() => { expect(1).toBe(1); done(); }, 5); });
 test.failing('known failure', () => { expect(1).toBe(2); });
+test('spread console keeps its methods', () => { const c = { ...console }; expect(typeof c.info).toBe('function'); });

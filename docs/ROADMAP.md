@@ -92,8 +92,20 @@ file's covered/total counts for statements, branches, functions and lines are id
 rather than lines; its percentages differ (lower, on that codebase). matest says so when the config
 does not set `coverageProvider: 'v8'`.
 
+## M9 — istanbul coverage — **v0.10.0**
+jest's default `coverageProvider: 'babel'`: a port of istanbul-lib-instrument 5.2.1's visitor (what
+babel-plugin-istanbul runs under jest 29) onto acorn's ESTree (acorn 8.15.0 vendored, MIT): the same
+statements, functions, branch paths and `istanbul ignore` hints; counters are spliced into the source
+text, so no code generator is needed and lines do not move. Counters live per test file, as jest's
+`__coverage__` does. Lines = statements grouped by start line, as istanbul's FileCoverage.
+**Verified:** on a private codebase, both batches of the coverage-gated test files: identical counts and
+threshold messages to jest's babel provider. Stress: all 718 source files instrument to valid code, and
+all 408 test files keep jest's outcomes with every source module instrumented. One instrumentation bug
+found that way (an arrow body on the next line after `return` hit ASI) and fixed.
+Also fixed: a v0.8.0 regression where `{ ...console }` was empty inside test files.
+
 ## Still open
-- jest drop-in: istanbul-style (babel provider) coverage numbers, lcov/html reporters, snapshots, jsdom, `projects`, custom transforms.
+- jest drop-in: lcov/html reporters, snapshots, jsdom, `projects`, custom transforms.
 - `update` (cli-update-spec): needs a public `/version` endpoint serving `{version, download, sha256}`;
   GitHub releases alone do not provide that shape. `telemetry`: needs a collector URL. Both need a hosting decision.
 - JS: snapshots, `.only`, module mocks. PHP: mocks, per-test timeouts.

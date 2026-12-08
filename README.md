@@ -36,13 +36,15 @@ callbacks; config keys `roots`, `testMatch`, `setupFilesAfterEnv`, `moduleNameMa
 matest saves jest's per-file startup and reuses compiled modules across files; a file whose time goes into
 the tests themselves runs no faster. Every file there also waits 1 s in a shared `afterAll`, under both runners.
 
-**Coverage:** `matest jest --coverage` reports what `jest --coverage --coverageProvider=v8` reports, file for
-file and threshold message for threshold message (checked on the same codebase; `conformance/jest-coverage.sh`).
-It writes `coverage/coverage-summary.json` and a text table, and exits 93 when tests pass but a
-`coverageThreshold` fails. jest's *default* provider is babel/istanbul, whose percentages differ, so
-thresholds tuned for it may need retuning (matest prints a note when the config does not set `v8`).
+**Coverage:** `matest jest --coverage` reports what `jest --coverage` reports, with either of jest's providers:
+the default babel/istanbul numbers, or `coverageProvider: 'v8'`. On the same codebase every file's covered/total
+counts and every `coverageThreshold` message were identical to jest's, for both providers
+(`conformance/jest-coverage.sh` replays a fixture). For istanbul numbers matest ports istanbul's instrumenter
+(the version jest 29 runs) onto a vendored acorn parser and splices counters into the source without moving
+lines; all 408 test files of that codebase still gave jest's outcomes with every module instrumented.
+It writes `coverage/coverage-summary.json` and a text table, and exits 93 when tests pass but a threshold fails.
 
-**Not yet:** istanbul-style numbers, lcov/html reports, snapshots, jsdom, `projects`, and transforms other
+**Not yet:** lcov/html reports, snapshots, jsdom, `projects`, and transforms other
 than node's own TypeScript type stripping. A project that relies on one of those keeps jest for it.
 
 ## ~10× faster than jest at equal parallelism

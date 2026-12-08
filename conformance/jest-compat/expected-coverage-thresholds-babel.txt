@@ -1,0 +1,2 @@
+Jest: "global" coverage threshold for functions (70%) not met: 14.28%
+Jest: "./src/lib/svc.js" coverage threshold for branches (90%) not met: 50%

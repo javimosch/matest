@@ -38,3 +38,6 @@ describe('fake timers', () => {
   test('runAllTimers', () => { const cb = jest.fn(); setTimeout(() => setTimeout(cb, 10), 10); jest.runAllTimers(); expect(cb).toHaveBeenCalled(); });
 });
 test('real timers again', async () => { await new Promise((r) => setTimeout(r, 5)); expect(process.env.MATEST_LEAK_CHECK).toBeUndefined(); });
+test('arrow body on the next line survives instrumentation', () => {
+  expect(svc.multiline([['a', 'b'], ['a']], ['a', 'b'])).toEqual([['a', 'b']]);
+});

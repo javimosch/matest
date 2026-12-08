@@ -1,6 +1,6 @@
 {
  "jest": "29.7.0",
- "numPassedTests": 35,
+ "numPassedTests": 37,
  "numFailedTests": 3,
  "testResults": [
   {
@@ -102,6 +102,11 @@
      "ancestorTitles": [],
      "title": "known failure",
      "status": "passed"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "spread console keeps its methods",
+     "status": "passed"
     }
    ]
   },
@@ -142,6 +147,57 @@
      "ancestorTitles": [],
      "title": "timeout",
      "status": "failed"
+    }
+   ]
+  },
+  {
+   "name": "timers.test.js",
+   "message": "",
+   "assertionResults": [
+    {
+     "ancestorTitles": [
+      "fake timers"
+     ],
+     "title": "advanceTimersByTime",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "fake timers"
+     ],
+     "title": "intervals and runOnlyPendingTimers",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "fake timers"
+     ],
+     "title": "setSystemTime and Date",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "fake timers"
+     ],
+     "title": "async timers",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "fake timers"
+     ],
+     "title": "runAllTimers",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "real timers again",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "arrow body on the next line survives instrumentation",
+     "status": "passed"
     }
    ]
   },
@@ -207,52 +263,6 @@
     {
      "ancestorTitles": [],
      "title": "relative virtual mock is shared by absolute path",
-     "status": "passed"
-    }
-   ]
-  },
-  {
-   "name": "timers.test.js",
-   "message": "",
-   "assertionResults": [
-    {
-     "ancestorTitles": [
-      "fake timers"
-     ],
-     "title": "advanceTimersByTime",
-     "status": "passed"
-    },
-    {
-     "ancestorTitles": [
-      "fake timers"
-     ],
-     "title": "intervals and runOnlyPendingTimers",
-     "status": "passed"
-    },
-    {
-     "ancestorTitles": [
-      "fake timers"
-     ],
-     "title": "setSystemTime and Date",
-     "status": "passed"
-    },
-    {
-     "ancestorTitles": [
-      "fake timers"
-     ],
-     "title": "async timers",
-     "status": "passed"
-    },
-    {
-     "ancestorTitles": [
-      "fake timers"
-     ],
-     "title": "runAllTimers",
-     "status": "passed"
-    },
-    {
-     "ancestorTitles": [],
-     "title": "real timers again",
      "status": "passed"
     }
    ]

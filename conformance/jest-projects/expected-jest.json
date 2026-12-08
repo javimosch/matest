@@ -1,0 +1,55 @@
+{
+ "jest": "29.7.0",
+ "numPassedTests": 5,
+ "numFailedTests": 1,
+ "testResults": [
+  {
+   "name": "api.test.js",
+   "message": "",
+   "assertionResults": [
+    {
+     "ancestorTitles": [],
+     "title": "project rootDir mapper",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "no inline setup here",
+     "status": "passed"
+    }
+   ]
+  },
+  {
+   "name": "util.js",
+   "message": "",
+   "assertionResults": [
+    {
+     "ancestorTitles": [],
+     "title": "clearMocks per project (1)",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "clearMocks per project (2)",
+     "status": "passed"
+    }
+   ]
+  },
+  {
+   "name": "thing.spec.js",
+   "message": "",
+   "assertionResults": [
+    {
+     "ancestorTitles": [],
+     "title": "inline project setupFiles ran",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [],
+     "title": "fails on purpose",
+     "status": "failed"
+    }
+   ]
+  }
+ ]
+}

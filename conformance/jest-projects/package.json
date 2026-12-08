@@ -1,0 +1,2 @@
+{ "name": "jest-projects-fixture", "private": true,
+  "jest": { "projects": ["<rootDir>/packages/*", { "displayName": "inline", "testMatch": ["<rootDir>/shared/**/*.spec.js"], "setupFiles": ["<rootDir>/shared/setup.js"] }] } }

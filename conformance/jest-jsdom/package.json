@@ -1,0 +1,1 @@
+{ "name": "jest-jsdom-fixture", "private": true, "jest": { "testEnvironment": "jsdom", "transform": {} } }

@@ -28,9 +28,10 @@ class Fail extends Error { constructor(msg, expected, actual) { super(msg); this
 
 // ================================ jest config ================================================
 const DEFAULT_MATCH = ['**/__tests__/**/*.[jt]s?(x)', '**/?(*.)+(spec|test).[jt]s?(x)'];
-async function loadJestConfig(root) {
+async function loadJestConfig(root, explicit, inherited) {
   let raw = null, from = '';
-  const named = process.env.MATEST_JEST_CONFIG && process.env.MATEST_JEST_CONFIG !== 'package.json' ? [process.env.MATEST_JEST_CONFIG] : [];
+  const cfgName = explicit !== undefined ? explicit : process.env.MATEST_JEST_CONFIG;
+  const named = cfgName && cfgName !== 'package.json' ? [cfgName] : [];
   for (const n of [...named, 'jest.config.js', 'jest.config.cjs', 'jest.config.mjs', 'jest.config.json']) {
     const p = resolve(root, n);
     if (!existsSync(p)) { if (named.includes(n)) throw new Error('jest config not found: ' + n); continue; }
@@ -45,6 +46,9 @@ async function loadJestConfig(root) {
   }
   if (!raw) return null;
   if (typeof raw === 'function') raw = await raw();
+  return normalizeJest(raw, from, from ? dirname(from) : root, inherited);
+}
+async function normalizeJest(raw, from, root, inherited) {
   const rootDir = raw.rootDir ? resolve(root, raw.rootDir) : root;
   const rd = (s) => String(s).replace(/<rootDir>/g, rootDir);
   const abs = (s) => resolve(rootDir, rd(s));
@@ -62,6 +66,8 @@ async function loadJestConfig(root) {
     clearMocks: !!raw.clearMocks, resetMocks: !!raw.resetMocks, restoreMocks: !!raw.restoreMocks,
     resetModules: !!raw.resetModules, automock: !!raw.automock,
     testTimeout: raw.testTimeout || 5000,
+    testEnvironmentOptions: raw.testEnvironmentOptions || {},
+    testURL: raw.testURL || null,
     maxWorkers: raw.maxWorkers, testEnvironment: raw.testEnvironment || 'node',
     fakeTimers: raw.fakeTimers || (raw.timers === 'fake' || raw.timers === 'modern' ? { enableGlobally: true } : {}),
     hoist: !(raw.transform && typeof raw.transform === 'object' && !Object.values(raw.transform).some((t) => /babel-jest/.test([].concat(t)[0]))),
@@ -75,8 +81,35 @@ async function loadJestConfig(root) {
     snapshotSerializers: (raw.snapshotSerializers || []).map(rd),
     unsupported: ['projects', 'preset', 'globalSetup', 'globalTeardown', 'testRunner'].filter((k) => raw[k] && raw[k].length !== 0),
   };
-  if (c.testEnvironment !== 'node' && !/jest-environment-node/.test(c.testEnvironment)) c.unsupported.push('testEnvironment=' + c.testEnvironment);
+  if (!/^(node|jsdom)$|jest-environment-(node|jsdom)/.test(c.testEnvironment)) c.unsupported.push('testEnvironment=' + c.testEnvironment);
+  c.displayName = typeof raw.displayName === 'string' ? raw.displayName : raw.displayName && raw.displayName.name;
+  c.unsupported = c.unsupported.filter((u) => u !== 'projects');
+  // projects: each entry (a directory glob, a config file, or an inline object) is its own config;
+  // global options (coverage, reporters, maxWorkers, ...) stay on the root config, as in jest
+  if (Array.isArray(raw.projects) && raw.projects.length && !inherited) {
+    c.projectList = [];
+    for (const e of raw.projects) {
+      if (e && typeof e === 'object') { c.projectList.push(await normalizeJest({ rootDir, ...e }, from, rootDir, c)); continue; }
+      const pat = rd(e);
+      const paths = /[*?{[]/.test(pat) ? expandDirGlob(resolve(rootDir, pat)) : [resolve(rootDir, pat)];
+      for (const p of paths) {
+        let pc = null;
+        if (existsSync(p) && statSync(p).isDirectory()) pc = await loadJestConfig(p, '', c);
+        else if (existsSync(p)) pc = await loadJestConfig(dirname(p), p, c);
+        if (!pc && existsSync(p) && statSync(p).isDirectory()) pc = await normalizeJest({}, '', p, c);
+        if (pc) c.projectList.push(pc);
+      }
+    }
+  }
   return c;
+}
+function expandDirGlob(pat) {
+  const re = globRe(pat, true);
+  const base = pat.slice(0, pat.search(/[*?{[]/)).replace(/[^/]*$/, '');
+  const outd = [];
+  const walk = (d, depth) => { if (depth > 6) return; let es; try { es = readdirSync(d, { withFileTypes: true }); } catch { return; } for (const e of es) { if (e.name === 'node_modules' || e.name.startsWith('.')) continue; const p = join(d, e.name); if (re.test(p) && (e.isDirectory() || e.isFile())) outd.push(p); if (e.isDirectory()) walk(p, depth + 1); } };
+  walk(base || '/', 0);
+  return outd.sort();
 }
 // micromatch-style glob (with extglobs ?() +() *() @() !() and braces) -> RegExp
 function globRe(g, anchored) {
@@ -786,7 +819,35 @@ function jestNoDynamicImport() { const e = new TypeError('You need to run with a
 let stripTS = null;
 try { stripTS = Module.stripTypeScriptTypes || null; } catch { stripTS = null; }
 
-function makeRuntime(cfg, ctx, api, testFile) {
+// package.json "exports" with extra conditions (jest's customExportConditions, e.g. ['browser'] under jsdom)
+function resolveExports(from, name, conditions) {
+  const m = name.match(/^((?:@[^/]+\/)?[^/]+)(\/.*)?$/);
+  if (!m || name.startsWith('.') || name.startsWith('/')) return null;
+  const pkg = m[1], sub = '.' + (m[2] || '');
+  for (const dir of Module._nodeModulePaths(dirname(from))) {
+    const pj = join(dir, pkg, 'package.json');
+    if (!existsSync(pj)) continue;
+    let j; try { j = JSON.parse(readFileSync(pj, 'utf8')); } catch { return null; }
+    let ex = j.exports;
+    if (ex === undefined) return null;
+    if (typeof ex === 'string' || Array.isArray(ex) || (ex && !Object.keys(ex).some((k) => k.startsWith('.')))) ex = { '.': ex };
+    const conds = new Set([...conditions, 'require', 'node', 'default']);
+    const pick = (t) => {
+      if (t == null) return null;
+      if (typeof t === 'string') return t;
+      if (Array.isArray(t)) { for (const x of t) { const r = pick(x); if (r) return r; } return null; }
+      for (const k of Object.keys(t)) if (conds.has(k)) { const r = pick(t[k]); if (r) return r; }
+      return null;
+    };
+    let target = ex[sub] !== undefined ? pick(ex[sub]) : null;
+    if (!target) for (const k of Object.keys(ex)) if (k.includes('*')) { const [a, b] = k.split('*'); if (sub.startsWith(a) && sub.endsWith(b) && sub.length >= a.length + b.length) { const t = pick(ex[k]); if (t) { target = t.replace(/\*/g, sub.slice(a.length, sub.length - b.length)); break; } } }
+    if (!target) return null;
+    const p = join(dir, pkg, target);
+    return existsSync(p) ? p : null;
+  }
+  return null;
+}
+function makeRuntime(cfg, ctx, api, testFile, conditions) {
   let registry = new Map();
   let mockRegistry = new Map();
   const factories = new Map();       // key -> factory | null (null = automock / __mocks__)
@@ -813,6 +874,7 @@ function makeRuntime(cfg, ctx, api, testFile) {
     if (Module.isBuiltin(name)) return { builtin: true, key: name.startsWith('node:') ? name.slice(5) : name };
     const mapped = mapName(name);
     if (mapped) return { key: mapped };
+    if (conditions) { const r = resolveExports(from, name, conditions); if (r) return { key: r }; }
     try { return { key: nodeResolve(from, name) }; } catch (e) {
       if (cfg && !name.startsWith('.') && !name.startsWith('/')) {
         const dirs = [];
@@ -1106,9 +1168,64 @@ async function runTree(api, cfg, file, rel) {
 // ---------------------------------- one CommonJS file in a fresh context ---------------------------
 let JEST = null;
 let SHARED_CONSOLE = null;
+// the file's environment: a `@jest-environment` docblock wins over the config, as in jest
+function envFor(f) {
+  let src = ''; try { src = readFileSync(f, 'utf8'); } catch {}
+  const m = src.match(/^\s*(?:#![^\n]*\n\s*)?\/\*\*([\s\S]*?)\*\//);
+  const d = m && m[1].match(/@jest-environment\s+(\S+)/);
+  const name = d ? d[1] : JEST ? JEST.testEnvironment : 'node';
+  return /jsdom/.test(name) ? 'jsdom' : 'node';
+}
+let JSDOM_MOD = null;
+function loadJsdom() {
+  if (JSDOM_MOD) return JSDOM_MOD;
+  const root = JEST ? JEST.rootDir : process.cwd();
+  const from = createRequire(join(root, 'x.js'));
+  let p = null;
+  try { p = from.resolve('jsdom'); } catch {}
+  if (!p) { try { p = createRequire(from.resolve('jest-environment-jsdom')).resolve('jsdom'); } catch {} }
+  if (!p) throw new Error('testEnvironment jsdom needs the jsdom package in the project (npm i -D jest-environment-jsdom)');
+  JSDOM_MOD = realRequire(p);
+  return JSDOM_MOD;
+}
+// jest-environment-jsdom: a JSDOM window is the global; node's globals are not copied (Buffer and process are)
+function makeJsdomContext(con) {
+  const { JSDOM, VirtualConsole, ResourceLoader } = loadJsdom();
+  const opts = { ...((JEST && JEST.testEnvironmentOptions) || {}) };
+  const html = typeof opts.html === 'string' ? opts.html : '<!DOCTYPE html>';
+  const userAgent = opts.userAgent;
+  delete opts.html; delete opts.userAgent; delete opts.customExportConditions;
+  const dom = new JSDOM(html, {
+    pretendToBeVisual: true,
+    resources: typeof userAgent === 'string' ? new ResourceLoader({ userAgent }) : undefined,
+    runScripts: 'dangerously',
+    url: (JEST && JEST.testURL) || 'http://localhost/',
+    virtualConsole: new VirtualConsole().sendTo(con),
+    ...opts,
+  });
+  const g = dom.window.document.defaultView;
+  const ctx = dom.getInternalVMContext();
+  g.global = g;
+  g.Error.stackTraceLimit = 100;
+  g.Buffer = Buffer;
+  let userErr = 0;
+  const onErr = (ev) => { if (userErr === 0 && ev.error) process.emit('uncaughtException', ev.error); };
+  g.addEventListener('error', onErr);
+  const add = g.addEventListener, rem = g.removeEventListener;
+  g.addEventListener = function (...a) { if (a[0] === 'error') userErr++; return add.apply(this, a); };
+  g.removeEventListener = function (...a) { if (a[0] === 'error') userErr--; return rem.apply(this, a); };
+  return { ctx, g, close: () => { try { rem.call(g, 'error', onErr); g.close(); } catch {} }, conditions: (JEST && JEST.testEnvironmentOptions && JEST.testEnvironmentOptions.customExportConditions) || ['browser'] };
+}
 async function runFileInContext(f, rel) {
   await covReset();
-  const { ctx, g } = makeContext();
+  if (!SHARED_CONSOLE) SHARED_CONSOLE = new Console({ stdout: process.stderr, stderr: process.stderr });
+  const envName = envFor(f);
+  let jsd = null;
+  if (envName === 'jsdom') {
+    try { jsd = makeJsdomContext(SHARED_CONSOLE); }
+    catch (e) { out({ event: 'suite_error', status: 'errored', message: 'Test suite failed to run: ' + String((e && e.message) || e) }); out({ event: 'summary', passed: 0, failed: 0 }); return; }
+  }
+  const { ctx, g } = jsd || makeContext();
   const listeners = [];
   const proc = makeProcess(listeners);
   const api = makeApi(f, JEST, g);
@@ -1117,16 +1234,17 @@ async function runFileInContext(f, rel) {
   if (!SHARED_CONSOLE) SHARED_CONSOLE = new Console({ stdout: process.stderr, stderr: process.stderr });
   // own enumerable copies of the methods, so `{ ...console }` works as with a real Console
   const con = Object.assign(Object.create(Object.getPrototypeOf(SHARED_CONSOLE)), SHARED_CONSOLE);
-  Object.assign(g, api.G, { process: proc, console: con, setTimeout, clearTimeout, setInterval, clearInterval, setImmediate, clearImmediate, queueMicrotask });
+  Object.assign(g, api.G, { process: proc, console: con });
+  if (!jsd) Object.assign(g, { setTimeout, clearTimeout, setInterval, clearInterval, setImmediate, clearImmediate, queueMicrotask });
   if (!JEST) api.st.timeout = parseInt(process.env.MATEST_TIMEOUT_MS || '5000', 10);
-  const rt = makeRuntime(JEST, ctx, api, f);
+  const rt = makeRuntime(JEST, ctx, api, f, jsd ? jsd.conditions : null);
   g.jest = rt.jestFor(f);
   if (JEST) for (const [k, v] of Object.entries(JEST.globals)) g[k] = v;
   if (COV && COV.mode === 'istanbul') {
     const store = () => COV.store;
     g.__MT_COV__ = (p, nS, nF, bLens) => { const st = store(); if (!st.has(p)) st.set(p, { s: new Array(nS).fill(0), f: new Array(nF).fill(0), b: bLens.map((n) => new Array(n).fill(0)) }); return st.get(p); };
   }
-  const cleanup = () => { api.useReal(); for (const [e, l] of listeners) process.removeListener(e, l); };
+  const cleanup = () => { api.useReal(); for (const [e, l] of listeners) process.removeListener(e, l); if (jsd) jsd.close(); };
   try {
     if (JEST && JEST.fakeTimers && (JEST.fakeTimers.enableGlobally || JEST.fakeTimers.legacyFakeTimers)) api.useFake(JEST.fakeTimers);
     if (JEST) for (const s of [...JEST.setupFiles, ...JEST.setupFilesAfterEnv]) rt.loadModule(s, f);
@@ -1164,6 +1282,12 @@ const isESM = (f, src) => f.endsWith('.mjs') || (!f.endsWith('.cjs') && ESM.test
 async function initJest() {
   if (!process.env.MATEST_JEST) return;
   JEST = await loadJestConfig(resolve(process.env.MATEST_JEST));
+  // a project's suite runs with that project's config (global options from the root, as in jest)
+  if (JEST && JEST.projectList && process.env.MATEST_JEST_PROJECT !== undefined) {
+    const root = JEST;
+    JEST = { ...root.projectList[Number(process.env.MATEST_JEST_PROJECT)] };
+    for (const k of ['coverageThreshold', 'coverageDirectory', 'coverageReporters', 'coverageProvider', 'collectCoverageFrom']) JEST[k] = root[k];
+  }
 }
 
 // ---- vendored: pretty-format 29.7.0 (+ plugins), ansi-styles 5.2.0, react-is 18.3.1, jest-snapshot 29.7.0
@@ -10796,11 +10920,13 @@ if (mode === '--jest-config') {
   try {
     const c = await loadJestConfig(process.cwd());
     if (!c) { process.stdout.write(JSON.stringify({ ok: false, error: 'no jest config (jest.config.* or package.json "jest")' }) + '\n'); process.exit(0); }
-    const files = discover(c);
+    const projects = c.projectList ? c.projectList.map((pc, i) => ({ name: pc.displayName || relative(process.cwd(), pc.rootDir) || String(i), index: i, files: discover(pc) })) : [];
+    const files = c.projectList ? [] : discover(c);
     let jobs = 0;
     if (typeof c.maxWorkers === 'number') jobs = c.maxWorkers;
     else if (typeof c.maxWorkers === 'string' && c.maxWorkers.endsWith('%')) jobs = Math.max(1, Math.floor((await import('node:os')).cpus().length * parseInt(c.maxWorkers, 10) / 100));
-    process.stdout.write(JSON.stringify({ ok: true, from: relative(process.cwd(), c.from), files, jobs, timeout_ms: c.testTimeout, unsupported: c.unsupported }) + '\n');
+    const unsupported = [...c.unsupported, ...(c.projectList || []).flatMap((pc) => pc.unsupported)];
+    process.stdout.write(JSON.stringify({ ok: true, from: relative(process.cwd(), c.from), files, projects, jobs, timeout_ms: c.testTimeout, unsupported }) + '\n');
   } catch (e) {
     process.stdout.write(JSON.stringify({ ok: false, error: 'jest config failed to load: ' + String((e && e.message) || e) }) + '\n');
   }

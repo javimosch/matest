@@ -1,0 +1,1 @@
+{ "name": "api", "jest": { "displayName": "api", "testEnvironment": "node", "moduleNameMapper": { "^#lib/(.*)$": "<rootDir>/lib/$1" } } }

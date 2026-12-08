@@ -127,8 +127,18 @@ Byte-identical to jest on the fixture and a real codebase's coverage-gated files
 `snapshotSerializers` (loaded in the test file's registry, first listed wins) and `expect.addSnapshotSerializer`:
 byte-identical `.snap` output.
 
+## M12 — jsdom, projects — **v0.13.0** (also ships M11, which was committed as v0.12.0 but not released)
+`testEnvironment: 'jsdom'` and `@jest-environment` docblocks: the file runs in the JSDOM window's own vm
+context with jest-environment-jsdom's options (pretendToBeVisual, runScripts 'dangerously', url,
+testEnvironmentOptions), `Buffer` and jest's process object, window `error` events reported as uncaught,
+the window closed after the file; jsdom is taken from the project (or via jest-environment-jsdom); package
+`exports` resolved with the `browser` condition (customExportConditions), as jest 28+. Same outcomes as
+jest-environment-jsdom 27.5 (jsdom 16.7) on the fixture. `projects`: directory globs, config files and
+inline objects, each a suite with its own config; coverage options from the root. Same outcomes as jest 29.7.
+
 ## Still open
-- jest drop-in: jsdom, `projects`, cobertura/teamcity reporters, custom transforms.
+- jest drop-in: custom transforms (babel-jest, ts-jest, @vue/vue3-jest: what frontend projects need),
+  cobertura/teamcity reporters.
 - `update` (cli-update-spec): needs a public `/version` endpoint serving `{version, download, sha256}`;
   GitHub releases alone do not provide that shape. `telemetry`: needs a collector URL. Both need a hosting decision.
 - JS: snapshots, `.only`, module mocks. PHP: mocks, per-test timeouts.

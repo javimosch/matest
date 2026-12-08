@@ -53,7 +53,12 @@ byte-identical to jest's: matest serializes with jest's own pretty-format, vendo
 `expect.addSnapshotSerializer` (`conformance/jest-snapshot.sh`).
 Inline snapshots are written without prettier, indented two spaces past the calling line.
 
-**Not yet:** jsdom, `projects`, the cobertura/teamcity coverage reporters, and transforms other
+**Environments and projects:** `testEnvironment: 'jsdom'` (and `@jest-environment` docblocks) runs a file in a
+jsdom window the way jest-environment-jsdom does, with the project's own jsdom and `browser` export conditions;
+jest's `projects` (directory globs, config files, inline objects) run each project with its own config. Both were
+checked test by test against jest (`conformance/jest-jsdom.sh`, `conformance/jest-projects.sh`).
+
+**Not yet:** custom `transform`s (babel-jest, ts-jest, vue-jest: the gap for most frontend projects), the cobertura/teamcity coverage reporters, and transforms other
 than node's own TypeScript type stripping. A project that relies on one of those keeps jest for it.
 
 ## ~10× faster than jest at equal parallelism

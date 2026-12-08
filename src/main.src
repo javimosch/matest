@@ -1,6 +1,6 @@
 // matest — language-agnostic, agent-first test orchestrator. See docs/ and PROTOCOL.md.
 
-func matest_version() { return "0.12.0" }
+func matest_version() { return "0.13.0" }
 
 func fix(s) { return replace(s, "\"etype\":", "\"type\":") }
 
@@ -55,7 +55,7 @@ func coverage_report(c, dir, run, outd) {
     envs := "MATEST_COVERAGE_DIR=" + sh_q(dir) + " MATEST_COV_RUN=" + sh_q(run) + " "
     if outd != "" { envs = envs + "MATEST_COVERAGE_OUT=" + sh_q(outd) + " " }
     for _, su := range c.suites {
-        if su.name == "jest" {
+        if su.name == "jest" || (has_prefix(su.name, "jest:") && !contains(envs, "MATEST_JEST=")) {
             envs = envs + "MATEST_JEST=" + sh_q(su.env["MATEST_JEST"]) + " MATEST_JEST_CONFIG=" + sh_q(su.env["MATEST_JEST_CONFIG"]) + " "
         }
     }
@@ -166,11 +166,22 @@ func jest_config(cfile) {
     ji := parse(trim(out), JestInfo{})
     if !ji.ok { fail_exit(80, "invalid_config", ji.error, []string{"matest init"}, false) }
     for _, u := range ji.unsupported { eprintln("matest: jest option not supported yet, ignored: " + u) }
-    e := make(map[string]string)
-    e["MATEST_JEST"] = env("PWD")
-    e["MATEST_JEST_CONFIG"] = cfile
-    su := Suite{"jest", "js", ji.files, []string{}, e, "", "", "", "", []string{}, ""}
-    return Config{"0.1", []Suite{su}, ji.timeout_ms, ji.jobs}
+    sus := []Suite{}
+    if len(ji.projects) == 0 {
+        e := make(map[string]string)
+        e["MATEST_JEST"] = env("PWD")
+        e["MATEST_JEST_CONFIG"] = cfile
+        sus = append(sus, Suite{"jest", "js", ji.files, []string{}, e, "", "", "", "", []string{}, ""})
+    }
+    // jest `projects`: one suite per project, each run with its own config
+    for _, pj := range ji.projects {
+        e := make(map[string]string)
+        e["MATEST_JEST"] = env("PWD")
+        e["MATEST_JEST_CONFIG"] = cfile
+        e["MATEST_JEST_PROJECT"] = str(pj.index)
+        sus = append(sus, Suite{"jest:" + pj.name, "js", pj.files, []string{}, e, "", "", "", "", []string{}, ""})
+    }
+    return Config{"0.1", sus, ji.timeout_ms, ji.jobs}
 }
 
 func load_config(a) {
@@ -197,7 +208,7 @@ func selected(c, pos) {
             if !file_exists(f) { continue }
             ok := len(pos) == 0
             for _, p := range pos {
-                if f == p || has_prefix(f, p + "/") || (s.name == "jest" && contains(f, p)) { ok = true }
+                if f == p || has_prefix(f, p + "/") || (has_prefix(s.name, "jest") && contains(f, p)) { ok = true }
             }
             if ok {
                 files = append(files, f)

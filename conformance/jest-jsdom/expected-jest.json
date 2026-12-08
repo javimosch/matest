@@ -1,0 +1,73 @@
+{
+ "jest": "27.5.1 + jest-environment-jsdom 27.5.1 (jsdom 16.7.0)",
+ "numPassedTests": 7,
+ "numFailedTests": 1,
+ "testResults": [
+  {
+   "name": "node-env.test.js",
+   "message": "",
+   "assertionResults": [
+    {
+     "ancestorTitles": [],
+     "title": "docblock switches this file to node",
+     "status": "passed"
+    }
+   ]
+  },
+  {
+   "name": "dom.test.js",
+   "message": "",
+   "assertionResults": [
+    {
+     "ancestorTitles": [
+      "jsdom"
+     ],
+     "title": "globals",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "jsdom"
+     ],
+     "title": "module touching document at load",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "jsdom"
+     ],
+     "title": "events and classList",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "jsdom"
+     ],
+     "title": "storage",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "jsdom"
+     ],
+     "title": "fake timers drive DOM code",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "jsdom"
+     ],
+     "title": "mutation observer",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "jsdom"
+     ],
+     "title": "fails on purpose",
+     "status": "failed"
+    }
+   ]
+  }
+ ]
+}

@@ -49,10 +49,17 @@ run on stdout. **Decision:** no `daemon start|stop|status` — a conformant life
 fcntl-lock PID verification and child-process termination that MFL does not give natively,
 so `watch` is foreground and an agent runs it under its own supervisor. Revisit on demand.
 
+## M6 — beat jest — **v0.7.0**
+JS warm mode: one node process per job, a fresh `vm` context per file (jest's own
+isolation model), `require` cache cleared per file, ESM files in a worker_thread.
+On CT 203, 200 files × 10 trivial tests at 4 workers: **matest 85 ms vs jest 1385 ms
+(~16×)**, all 2000 tests verified to run; see [BENCH.md](BENCH.md) for the caveats
+(trivial tests, fewer features, required modules evaluated in the main realm).
+
 ## Still open
 - `update` (cli-update-spec): needs a public `/version` endpoint serving `{version, download, sha256}`;
   GitHub releases alone do not provide that shape. `telemetry`: needs a collector URL. Both need a hosting decision.
-- JS: snapshots, `.only`, module mocks. Opt-in warm node worker. PHP: mocks, per-test timeouts.
+- JS: snapshots, `.only`, module mocks. PHP: mocks, per-test timeouts.
 - colony: repo sync to nodes (today: shared path), multi-node run on real hardware.
 
 ## Later

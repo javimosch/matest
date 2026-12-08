@@ -262,6 +262,18 @@ works in every executor.
   `error.type = "adapter_crash"` and the exit status; the run exits `90`
   (the adapter-protocol case, a bad `hello` or malformed frame, is `110`).
 
+## B3b. Batch mode (optional)
+
+An adapter MAY accept `run-batch` (file argument `-`): the files come newline-separated
+in `MATEST_FILES`. It writes, for each file in order, a complete single-file stream
+(`hello` … `done`, exactly as `run` would) bracketed by
+`@@matest {"event":"file_begin","name":"<file>"}` and
+`@@matest {"event":"file_end","name":"<file>","ms":N}`. The runner splits on the
+brackets and parses each segment as if it came from `run`. A file the batch never
+reached MUST still appear, with a `suite_error`. The built-in JS adapter uses this for
+`warm` mode (local executor, default on; `--no-warm` or suite `"warm": "off"` disables):
+one node process per job, a fresh `vm` context per file, ESM files in a `worker_thread`.
+
 ## B4. Timeouts and cancellation
 
 - Per-test timeouts are the adapter's job (`MATEST_TIMEOUT_MS`); a timed-out

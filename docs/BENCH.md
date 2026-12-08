@@ -67,3 +67,38 @@ cell row buys real per-file isolation (own pid/mount/net namespaces) for ≈ 3 m
 per file. Not claimed: that matest beats jest. An opt-in **warm worker** (one node
 process serving many files) would remove the per-file startup but trades away the
 isolation, so it is a roadmap item, not a default.
+
+## JS warm mode (v0.7.0, same CT 203, same 200 files × 10 tests, equal parallelism)
+
+| Scenario | median | runs (ms) |
+|---|---|---|
+| **matest JS warm** (one node per job, fresh `vm` context per file), 4 jobs | **85 ms** | 86 / 82 / 85 |
+| jest 30.5.2, `--maxWorkers=4` | 1385 ms | 1385 / 1487 / 1354 |
+| jest, `--maxWorkers=4 --transform '{}'` (no babel) | 1539 ms | 1597 / 1539 / 1458 |
+| matest JS cold (node per file), 4 jobs | 1646 ms | 1642 / 1646 / 1686 |
+| matest JS warm, 8 jobs | 83 ms | 78 / 83 / 90 |
+| jest, default workers | 1284 ms | 1327 / 1284 / 1208 |
+| vitest 5.1.2, default | 3927 ms | 3927 / 4001 / 3900 |
+
+**At equal parallelism matest is ~16× faster than jest on this corpus** (85 ms vs
+1385 ms), and ~46× faster than vitest. Verified it is real work: all 2000 tests ran
+(`summary.passed = 2000`), and a test broken on purpose was caught with its location
+(`t_0007.test.js:2`, `expected 0 to be 99`). Turning off jest's babel transform did
+not make jest faster, so the gap is not transform cost.
+
+What it costs and what it does not prove:
+- **Isolation model = jest's**: each file gets a fresh `vm` context (its own global
+  realm; a global set by one file is invisible to the next — `conformance/` checks it),
+  the `require` cache is cleared between files, and `process.exit()` from a test file
+  cannot end the batch. Weaker than jest in one way: modules loaded with `require` are
+  evaluated in the main realm, not inside the file's context. Files with ESM
+  `import`/`export` run in a `worker_thread` instead (fresh isolate). `--no-warm` (or
+  suite `"warm": "off"`) restores a process per file; `--executor cell` always does.
+- **Trivial tests**: every test here is `expect(add(j, j)).toBe(2*j)`; the run is
+  dominated by per-file overhead, which is exactly what this mode removes. On suites
+  whose tests do real work the ratio shrinks toward the work itself.
+- **Fewer features than jest**: no transform (no TypeScript/JSX unless node strips
+  types), no module mocking, fake timers, jsdom, snapshots or `.only`. Part of jest's
+  per-file cost pays for those.
+- A failed first attempt is recorded too: one `worker_thread` per file (v0.7.0-dev)
+  was *slower* than a process per file (1.77 s vs 1.61 s).

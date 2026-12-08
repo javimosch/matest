@@ -4,7 +4,7 @@ A language-agnostic, agent-first test orchestrator, written in [machin](https://
 It runs each test file through a per-language adapter and returns **one JSON verdict** on stdout, with a
 runnable `repro` for every failure.
 
-**Status: v0.6.0 — MFL, C, JS and PHP adapters; `watch`; local, cell and colony executors; `--shard`; opt-in cache.** Numbers: [docs/BENCH.md](docs/BENCH.md). See [docs/ROADMAP.md](docs/ROADMAP.md).
+**Status: v0.7.0 — MFL, C, JS and PHP adapters; JS warm mode (~16× faster than jest at equal parallelism on trivial tests, see BENCH.md); `watch`; local, cell and colony executors; `--shard`; opt-in cache.** Numbers: [docs/BENCH.md](docs/BENCH.md). See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ```sh
 ./build.sh                       # needs machin + a C compiler -> ./matest

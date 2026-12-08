@@ -29,7 +29,7 @@ if only != "js": out.append(scen("matest C adapter, warm cache (--cache, nothing
 if tools:
     env = {"PATH": f"{tools}/node/bin:{tools}/js/node_modules/.bin:" + os.environ["PATH"]}
     J = f"{tools}/js/node_modules/.bin/jest --silent --rootDir {j} --testEnvironment node --testMatch '**/*.test.js'"
-    out.append(scen("matest JS warm (one node per job, worker_thread per file), 4 jobs", f"{M} run --jobs 4", j, env))
+    out.append(scen("matest JS warm (one node per job, vm context per file), 4 jobs", f"{M} run --jobs 4", j, env))
     out.append(scen("jest, --maxWorkers=4", J + " --maxWorkers=4", j, env))
     out.append(scen("matest JS cold (node per file), 4 jobs", f"{M} run --jobs 4 --no-warm", j, env))
     out.append(scen("matest JS warm, 8 jobs", f"{M} run --jobs 8", j, env))

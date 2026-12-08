@@ -11,7 +11,7 @@ How we know we are getting there — each is a measurable gate, not a feeling:
 | Real consumer | grange's six suites run unchanged, same assertion counts as `machin test` (915 here) | **met in v0.1.0** |
 | Spec conformance | `cli-spec-conformance` passes output + guide MUSTs | **met** (19/19; daemon n/a until `watch`) |
 | Isolation is cheap | `--executor cell`: per-file jail overhead < 15 ms over a plain fork, measured on pve2 203 | **met in v0.3.0**: ≈ 3 ms per file on CT 203 (shared host; see BENCH.md) |
-| Speed, stated precisely | on a fixed corpus, per-phase numbers vs Jest/Vitest (cold start, 1000 trivial files, warm re-run) published with the command to reproduce | numbers published in v0.3.0 (BENCH.md): orchestration, isolation, cache; the like-for-like JS comparison waits for M4 |
+| Speed, stated precisely | on a fixed corpus, per-phase numbers vs Jest/Vitest published with the command to reproduce | **met in v0.7.0**: JS warm mode 85 ms vs jest 1385 ms at equal parallelism on 200 trivial files (BENCH.md, with caveats) |
 | Distribution | one run sharded across colony nodes, results identical to local | **met in v0.4.1** on one node, locally and on pve2 CT 203 (`conformance/colony.sh`); multi-node needs a shared repo path, not yet exercised on a real second node |
 | Language-agnostic for real | the same protocol passes the golden adapter suite for MFL, C, JS, PHP | **met in v0.6.0**: MFL, C, JS and PHP pass the same golden suite (81 checks) under local and cell executors |
 

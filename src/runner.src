@@ -34,6 +34,12 @@ func run_file(path, suite, seed, tmo, self, filt, ex, stage) {
         cmd = envp + "cell run --quiet --no-audit --net none --workdir /work --bind " + sh_q(env("PWD")) + ":/work:ro --bind " + sh_q(scratch) + ":/scratch:rw --bind " + sh_q(stage) + ":/mt:ro --env MATEST_SUITE --env MATEST_SEED --env MATEST_TIMEOUT_MS --env MATEST_FILTER --env MATEST_PROTOCOL --env-set MACHIN=/mt/machin --env-set MATEST_SCRATCH=/scratch" + nodeb + " --env-set TMPDIR=/tmp -- " + inner + " run " + sh_q(path)
     }
     code, out, err := exec(cmd)
+    fr, ts := parse_out(path, suite, seed, filt, ex, code, out, err, now_ms() - t0)
+    return fr, ts
+}
+
+// parse_out turns one file's framed adapter output into its results.
+func parse_out(path, suite, seed, filt, ex, code, out, err, ms) {
     fr := FileRes{path, suite.lang, suite.name, "passed", 0, false, 0, 0, 0, 0, 0, 0, "", ""}
     tests := []TestRes{}
     seen := make(map[string]int)
@@ -90,7 +96,7 @@ func run_file(path, suite, seed, tmo, self, filt, ex, stage) {
         fr.stdout = tail_str(other, 2000)
         fr.stderr = tail_str(err, 1000)
     }
-    fr.ms = now_ms() - t0
+    fr.ms = ms
     return fr, tests
 }
 
@@ -107,11 +113,62 @@ func repro_cmd(path, id, seed, ex) {
 // unbounded, so concurrency is bounded by the number of workers, not by a semaphore.)
 type Outcome struct { idx int  fr FileRes  tests []TestRes }
 
-func worker(jobc, resc, paths, suites, seed, tmo, self, filt, ex, stage) {
+func worker(jobc, resc, paths, suites, seed, tmo, self, filt, ex, stage, chunks) {
     for {
-        i := <-jobc
-        if i < 0 { break }
-        fr, ts := run_file(paths[i], suites[i], seed, tmo, self, filt, ex, stage)
-        resc <- Outcome{i, fr, ts}
+        ci := <-jobc
+        if ci < 0 { break }
+        ch := chunks[ci]
+        if len(ch) == 1 {
+            fr, ts := run_file(paths[ch[0]], suites[ch[0]], seed, tmo, self, filt, ex, stage)
+            resc <- Outcome{ch[0], fr, ts}
+        } else {
+            bp := []string{}
+            for _, k := range ch { bp = append(bp, paths[k]) }
+            frs, tss := run_batch(bp, suites[ch[0]], seed, tmo, self, filt, ex)
+            j := 0
+            while j < len(ch) {
+                resc <- Outcome{ch[j], frs[j], tss[j]}
+                j = j + 1
+            }
+        }
     }
+}
+
+// run_batch: one adapter process for many files of one suite (lang js: one node,
+// one worker_thread per file). The adapter brackets each file's frames with
+// file_begin/file_end markers; each segment is parsed exactly like a single run.
+func run_batch(paths, suite, seed, tmo, self, filt, ex) {
+    adapter := sh_q(self) + " adapter " + suite.lang
+    files := join(paths, "\n")
+    envp := "MATEST_SUITE=" + sh_q(json(suite)) + " MATEST_SEED=" + str(seed) + " MATEST_TIMEOUT_MS=" + str(tmo) + " MATEST_FILTER=" + sh_q(filt) + " MATEST_PROTOCOL=0.1 MATEST_FILES=" + sh_q(files) + " "
+    code, out, err := exec(envp + adapter + " run-batch -")
+    segs := make(map[string]string)
+    mss := make(map[string]int)
+    curf := ""
+    acc := ""
+    for _, line := range split(out, "\n") {
+        if has_prefix(line, "@@matest ") && contains(line, "\"event\":\"file_begin\"") {
+            curf = ev_of(line).name
+            acc = ""
+            continue
+        }
+        if has_prefix(line, "@@matest ") && contains(line, "\"event\":\"file_end\"") {
+            e := ev_of(line)
+            segs[curf] = acc
+            mss[curf] = e.ms
+            curf = ""
+            continue
+        }
+        if curf != "" { acc = acc + line + "\n" }
+    }
+    frs := []FileRes{}
+    tss := [][]TestRes{}
+    for _, p := range paths {
+        sg := ""
+        if has(segs, p) { sg = segs[p] }
+        fr, ts := parse_out(p, suite, seed, filt, ex, code, sg, err, mss[p])
+        frs = append(frs, fr)
+        tss = append(tss, ts)
+    }
+    return frs, tss
 }

@@ -13,6 +13,11 @@ func adapter_main(lang, verb, file) {
         exit(80)
     }
     suite := parse(env("MATEST_SUITE"), Suite{})
+    if verb == "run-batch" {
+        if lang != "js" { fail_exit(80, "invalid_arguments", "run-batch is only implemented for js", []string{}, false) }
+        js_batch(suite)
+        exit(0)
+    }
     if verb == "list" {
         gran := "assertion"
         if lang == "c" || lang == "js" || lang == "php" { gran = "test" }
@@ -113,4 +118,55 @@ func run_prog(prefix, suite) {
 func bin_path(b) {
     if has_prefix(b, "/") { return b }
     return "./" + b
+}
+
+// js_batch: run every file in $MATEST_FILES in one node process (worker_thread per
+// file), then re-emit each file as a complete single-file stream (hello..done)
+// bracketed by file_begin/file_end. Files the process never reached get a suite_error.
+func js_batch(suite) {
+    sd := env("MATEST_SCRATCH")
+    if sd == "" { sd = ".matest" }
+    mkdir(sd)
+    mkdir(sd + "/tmp")
+    files := []string{}
+    for _, f := range split(env("MATEST_FILES"), "\n") { if f != "" { files = append(files, f) } }
+    rt := sd + "/tmp/batch-" + substr(sha256(env("MATEST_FILES")), 0, 10) + ".mjs"
+    write_file(rt, js_rt())
+    node := env("NODE")
+    if node == "" { node = "node" }
+    limit := parse_int(env("MATEST_FILE_TIMEOUT_S"))
+    if limit <= 0 { limit = 120 }
+    envs := ""
+    for _, k := range keys(suite.env) { envs = envs + k + "=" + sh_q(suite.env[k]) + " " }
+    code, out, err := exec(envs + "timeout " + str(limit * len(files)) + " " + sh_q(node) + " " + sh_q(rt) + " --batch")
+    segs := make(map[string]string)
+    mss := make(map[string]int)
+    curf := ""
+    acc := ""
+    for _, line := range split(out, "\n") {
+        if has_prefix(line, "@@matest ") && contains(line, "\"event\":\"file_begin\"") {
+            curf = ev_of(line).name
+            acc = ""
+            continue
+        }
+        if has_prefix(line, "@@matest ") && contains(line, "\"event\":\"file_end\"") {
+            segs[curf] = acc
+            mss[curf] = ev_of(line).ms
+            curf = ""
+            continue
+        }
+        if curf != "" { acc = acc + line + "\n" }
+    }
+    for _, f := range files {
+        frame(Ev{"file_begin", f, "", "", "", 0, "", "", 0, 0, "", "", "", ""})
+        frame(Ev{"hello", "", "", "", "", 0, "", "", 0, 0, "matest-js", matest_version(), "0.1", "js"})
+        if has(segs, f) {
+            print(segs[f])
+            if !contains(segs[f], "\"event\":\"summary\"") { frame(ev_err("no summary from this file's worker")) }
+        } else {
+            frame(ev_err("batch process ended before this file ran (exit " + str(code) + "): " + tail_str(err, 600)))
+        }
+        frame(ev_plain("done"))
+        frame(Ev{"file_end", f, "", "", "", mss[f], "", "", 0, 0, "", "", "", ""})
+    }
 }

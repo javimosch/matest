@@ -7,6 +7,28 @@ import { resolve } from 'node:path';
 import { inspect, isDeepStrictEqual } from 'node:util';
 
 const out = (o) => writeSync(1, '\n@@matest ' + JSON.stringify(o) + '\n');
+
+// ---- batch (warm) mode: one node process, one worker_thread (fresh V8 isolate,
+// fresh globals and module cache) per file, run one after another.
+if (process.argv[2] === '--batch') {
+  const { Worker } = await import('node:worker_threads');
+  const files = (process.env.MATEST_FILES || '').split('\n').filter(Boolean);
+  for (const f of files) {
+    out({ event: 'file_begin', name: f });
+    const t0 = Date.now();
+    let buf = '';
+    await new Promise((res) => {
+      const w = new Worker(new URL(import.meta.url), { argv: [f], stdout: true, stderr: true });
+      w.stdout.on('data', (d) => { buf += d; });
+      w.stderr.on('data', (d) => { process.stderr.write(d); });
+      w.on('error', (e) => { out({ event: 'suite_error', status: 'errored', message: 'worker failed: ' + String((e && e.stack) || e).slice(0, 800) }); });
+      w.on('exit', () => res());
+    });
+    if (buf) writeSync(1, buf.endsWith('\n') ? buf : buf + '\n');
+    out({ event: 'file_end', name: f, ms: Date.now() - t0 });
+  }
+  process.exit(0);
+}
 const TMO = parseInt(process.env.MATEST_TIMEOUT_MS || '5000', 10);
 const file = resolve(process.argv[2]);
 const show = (v) => (typeof v === 'string' ? v : inspect(v, { depth: 4, breakLength: Infinity }));

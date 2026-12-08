@@ -1,6 +1,6 @@
 // matest — language-agnostic, agent-first test orchestrator. See docs/ and PROTOCOL.md.
 
-func matest_version() { return "0.6.0" }
+func matest_version() { return "0.7.0" }
 
 func fix(s) { return replace(s, "\"etype\":", "\"type\":") }
 
@@ -149,6 +149,7 @@ func cmd_run(a) {
     outs := make([]Outcome, len(files))
     keys_ := make([]string, len(files))
     todo := 0
+    pend := []int{}
     i := 0
     while i < len(files) {
         hit := false
@@ -161,15 +162,42 @@ func cmd_run(a) {
                 eprintln("cached  " + files[i] + "  (" + str(cfr.tests) + " tests)")
             }
         }
-        if !hit { jobc <- i  todo = todo + 1 }
+        if !hit { pend = append(pend, i)  todo = todo + 1 }
         i = i + 1
     }
+    // chunking: JS files of one suite run warm (one node per chunk, a worker_thread
+    // per file) under the local executor unless disabled; everything else is 1 file/chunk.
+    chunks := [][]int{}
+    warm := ex == "local" && !has_flag(a, "--no-warm")
+    buckets := make(map[string][]int)
+    border := []string{}
+    for _, k := range pend {
+        if warm && suites[k].lang == "js" && suites[k].warm != "off" && suites[k].adapter == "" {
+            if !has(buckets, suites[k].name) { border = append(border, suites[k].name) }
+            buckets[suites[k].name] = append(buckets[suites[k].name], k)
+        } else {
+            chunks = append(chunks, []int{k})
+        }
+    }
+    for _, bn := range border {
+        b := buckets[bn]
+        nch := jobs
+        if nch > len(b) { nch = len(b) }
+        parts := [][]int{}
+        q := 0
+        while q < nch { parts = append(parts, []int{})  q = q + 1 }
+        q = 0
+        while q < len(b) { parts[q % nch] = append(parts[q % nch], b[q])  q = q + 1 }
+        for _, pp := range parts { chunks = append(chunks, pp) }
+    }
+    ci := 0
+    while ci < len(chunks) { jobc <- ci  ci = ci + 1 }
     w := 0
     while w < jobs { jobc <- -1  w = w + 1 }
     w = 0
     self := args()[0]
     while w < jobs {
-        go worker(jobc, resc, files, suites, seed, tmo, self, filt, ex, stage)
+        go worker(jobc, resc, files, suites, seed, tmo, self, filt, ex, stage, chunks)
         w = w + 1
     }
     n := 0

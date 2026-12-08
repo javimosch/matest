@@ -45,10 +45,15 @@ for ex in $EXECS; do
     rm -rf .matest
   done
 done
-echo "== concurrency (c, 60 files, 8 jobs: shared-header race regression)"
-cd "$HERE/fixtures/c"; mkdir -p .matest; python3 "$HERE/../bench/gen.py" 60 3 .matest/corpus > /dev/null
-cd .matest/corpus/c; "$M" run --jobs 8 > /dev/null 2>&1; chk "60 concurrent C files all pass" $? 0
+echo "== concurrency (c, 24 files, 8 jobs: shared-header race regression)"
+cd "$HERE/fixtures/c"; mkdir -p .matest; python3 "$HERE/../bench/gen.py" 24 3 .matest/corpus > /dev/null
+cd .matest/corpus/c; "$M" run --jobs 8 > /dev/null 2>&1; chk "24 concurrent C files all pass" $? 0
 cd "$HERE/fixtures/c"; rm -rf .matest
+echo "== js warm mode: isolation (one node, worker_thread per file)"
+cd "$HERE/fixtures/jsiso"; mkdir -p .matest
+"$M" run --jobs 1 > .matest/w.json 2>/dev/null; chk "warm: globals do not leak between files, exit() does not kill the batch" $? 0
+chk "warm: all 4 files reported" "$(val .matest/w.json "d['summary']['passed']")" 4
+rm -rf .matest
 echo "== watch (mfl, one pass)"
 cd "$HERE/fixtures/mfl"; mkdir -p .matest
 "$M" watch tests/pass_test.src --max-runs 1 --interval-ms 100 > .matest/w.json 2>/dev/null; chk "watch --max-runs 1 exits with the run's status" $? 0

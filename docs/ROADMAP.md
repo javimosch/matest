@@ -26,7 +26,7 @@ Shipped: `--shard i/n`; opt-in conservative cache (`--cache`); bench harness
 0.3 ms/file, cell isolation ≈ 3 ms/file, warm cache 158 ms vs 3 s.
 Honest limit: no like-for-like win over jest/vitest is claimed; that needs the JS adapter (M4).
 
-## M3 — colony executor — **v0.4.0**
+## M3 — colony executor — **v0.4.1** (v0.4.0 was tagged in source only)
 `--executor colony --shards N`: one colony job per shard (a job's ~3 s scheduling
 latency, measured in a spike, rules out a pod per file); results merged from job
 logs; `conformance/colony.sh` proves a colony run reports the same tests as a local run.

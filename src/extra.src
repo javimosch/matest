@@ -46,3 +46,74 @@ func save_last(doc) {
     mkdir(".matest")
     write_file(".matest/last.json", doc)
 }
+
+// ---- shard: stable split by hash of the path (adding a file never moves others)
+func hexv(c) {
+    h := "0123456789abcdef"
+    i := 0
+    while i < 16 {
+        if charat(h, i) == c { return i }
+        i = i + 1
+    }
+    return 0
+}
+
+func shard_of(path, n) {
+    d := sha256(path)
+    v := 0
+    i := 0
+    while i < 6 { v = v * 16 + hexv(charat(d, i))  i = i + 1 }
+    return v % n
+}
+
+func shard_pick(files, suites, spec) {
+    parts := split(spec, "/")
+    if len(parts) != 2 { fail_exit(80, "invalid_arguments", "--shard must be i/n, e.g. 1/3", []string{}, false) }
+    si := parse_int(parts[0])
+    sn := parse_int(parts[1])
+    if sn < 1 || si < 1 || si > sn { fail_exit(80, "invalid_arguments", "--shard i/n needs 1 <= i <= n", []string{}, false) }
+    rf := []string{}
+    rs := []Suite{}
+    i := 0
+    while i < len(files) {
+        if shard_of(files[i], sn) == si - 1 {
+            rf = append(rf, files[i])
+            rs = append(rs, suites[i])
+        }
+        i = i + 1
+    }
+    return rf, rs
+}
+
+// ---- cache (opt-in, conservative): key over every DECLARED input.
+func tool_sig(p) {
+    k, sz, mt := stat(p)
+    return p + ":" + str(k) + ":" + str(sz) + ":" + str(mt)
+}
+
+func cache_key(path, suite) {
+    acc := "matest-cache-v1\n" + matest_version() + "\n" + path + "\n" + read_file(path) + "\n" + json(suite) + "\n"
+    for _, f := range glob_all(suite.srcs) { acc = acc + f + "\n" + sha256(read_file(f)) + "\n" }
+    for _, f := range glob_all(suite.inputs) { acc = acc + f + "\n" + sha256(read_file(f)) + "\n" }
+    c, o, e := exec("command -v machin; command -v cc")
+    for _, b := range split(trim(o), "\n") { if len(b) > 0 { acc = acc + tool_sig(b) + "\n" } }
+    return substr(sha256(acc), 0, 32)
+}
+
+func cache_load(key) {
+    p := ".matest/cache/" + key + ".json"
+    fr := FileRes{"", "", "", "", 0, false, 0, 0, 0, 0, 0, 0, "", ""}
+    if !file_exists(p) { return fr, false }
+    raw := read_file(p)
+    if !json_valid(raw) { return fr, false }
+    fr = parse(raw, FileRes{})
+    fr.cached = true
+    fr.ms = 0
+    return fr, true
+}
+
+func cache_store(key, fr) {
+    mkdir(".matest")
+    mkdir(".matest/cache")
+    write_file(".matest/cache/" + key + ".json", json(fr))
+}

@@ -1,6 +1,6 @@
 // matest — language-agnostic, agent-first test orchestrator. See docs/ and PROTOCOL.md.
 
-func matest_version() { return "0.2.0" }
+func matest_version() { return "0.3.0" }
 
 func fix(s) { return replace(s, "\"etype\":", "\"type\":") }
 
@@ -28,7 +28,7 @@ func has_flag(a, name) {
 func positionals(a) {
     out := []string{}
     valued := make(map[string]bool)
-    for _, k := range []string{"--filter", "--seed", "--jobs", "--timeout-ms", "--config", "--executor", "--kind", "--context"} { valued[k] = true }
+    for _, k := range []string{"--filter", "--seed", "--jobs", "--timeout-ms", "--config", "--executor", "--kind", "--context", "--shard"} { valued[k] = true }
     i := 1
     while i < len(a) {
         x := a[i]
@@ -106,8 +106,19 @@ func cmd_run(a) {
     if tmo <= 0 { tmo = c.timeout_ms }
     if tmo <= 0 { tmo = 5000 }
     files, suites := selected(c, positionals(a))
+    sh := flag_val(a, "--shard")
+    if sh != "" {
+        files, suites = shard_pick(files, suites, sh)
+    }
+    if len(files) == 0 && sh != "" {
+        // an empty shard is a normal outcome of hashing, not "nothing matched"
+        println(fix(json(Result{true, "0.1", "matest", "r_empty_shard", 0, "local", Summary{0, 0, 0, 0, 0, 0, 0, 0, 0}, []FileRes{}, []TestRes{}})))
+        eprintln("matest: shard " + sh + " holds no files")
+        return
+    }
     if len(files) == 0 { fail_exit(92, "no_tests", "no test files matched", []string{"matest list"}, false) }
     t0 := now_ms()
+    cache_on := has_flag(a, "--cache") && !has_flag(a, "--no-cache")
     stream := has_flag(a, "--stream")
     if stream { println(stream_ev("run_start", "{\"files\":" + str(len(files)) + ",\"executor\":\"" + ex + "\",\"seed\":" + str(seed) + "}")) }
     stage := ""
@@ -124,8 +135,24 @@ func cmd_run(a) {
     }
     jobc := make(chan int)
     resc := make(chan Outcome)
+    outs := make([]Outcome, len(files))
+    keys_ := make([]string, len(files))
+    todo := 0
     i := 0
-    while i < len(files) { jobc <- i  i = i + 1 }
+    while i < len(files) {
+        hit := false
+        if cache_on && suites[i].cache != "off" {
+            keys_[i] = cache_key(files[i], suites[i])
+            cfr, cok := cache_load(keys_[i])
+            if cok {
+                outs[i] = Outcome{i, cfr, []TestRes{}}
+                hit = true
+                eprintln("cached  " + files[i] + "  (" + str(cfr.tests) + " tests)")
+            }
+        }
+        if !hit { jobc <- i  todo = todo + 1 }
+        i = i + 1
+    }
     w := 0
     while w < jobs { jobc <- -1  w = w + 1 }
     w = 0
@@ -134,11 +161,11 @@ func cmd_run(a) {
         go worker(jobc, resc, files, suites, seed, tmo, self, filt, ex, stage)
         w = w + 1
     }
-    outs := make([]Outcome, len(files))
     n := 0
-    while n < len(files) {
+    while n < todo {
         o := <-resc
         outs[o.idx] = o
+        if cache_on && keys_[o.idx] != "" && o.fr.status == "passed" { cache_store(keys_[o.idx], o.fr) }
         eprintln(o.fr.status + "  " + o.fr.path + "  (" + str(o.fr.tests) + " tests, " + str(o.fr.ms) + " ms)")
         if stream {
             for _, t := range o.tests { println(stream_ev("test_end", fix(json(t)))) }
@@ -158,6 +185,7 @@ func cmd_run(a) {
         s.failed = s.failed + o.fr.failed
         s.errored = s.errored + o.fr.errored
         s.skipped = s.skipped + o.fr.skipped
+        if o.fr.cached { s.cached = s.cached + o.fr.tests }
         matched = matched + o.fr.matched
     }
     s.ms = now_ms() - t0

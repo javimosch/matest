@@ -32,4 +32,16 @@ for ex in $EXECS; do
     rm -f "$O" "$O.2"
   done
 done
+echo "== cache + shard (mfl)"
+cd "$HERE/fixtures/mfl"; rm -rf .matest/cache; O=$(mktemp)
+"$M" run tests/pass_test.src --cache > /dev/null 2>&1
+"$M" run tests/pass_test.src --cache > "$O" 2>/dev/null
+chk "second run is a cache hit" "$(val $O "d['summary']['cached']")" 2
+"$M" run tests/pass_test.src --cache --no-cache > "$O" 2>/dev/null
+chk "--no-cache bypasses" "$(val $O "d['summary']['cached']")" 0
+"$M" run --cache > /dev/null 2>&1; "$M" run --cache > "$O" 2>/dev/null
+chk "failing files are never cached" "$(val $O "[f['cached'] for f in d['files'] if f['path'].endswith('a_test.src')][0]")" False
+TOT=0; for i in 1 2 3; do "$M" run --shard $i/3 > "$O" 2>/dev/null; TOT=$((TOT + $(val $O "d['summary']['files']"))); done
+chk "3 shards partition the 4 files" $TOT 4
+rm -rf .matest "$O"
 echo "$N checks, $FAIL failed"; [ $FAIL -eq 0 ]

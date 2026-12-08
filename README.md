@@ -4,7 +4,7 @@ A language-agnostic, agent-first test orchestrator, written in [machin](https://
 It runs each test file through a per-language adapter and returns **one JSON verdict** on stdout, with a
 runnable `repro` for every failure.
 
-**Status: v0.5.0 — MFL, C and JS adapters; local, cell and colony executors; `--shard`; opt-in cache.** Numbers: [docs/BENCH.md](docs/BENCH.md). See [docs/ROADMAP.md](docs/ROADMAP.md).
+**Status: v0.6.0 — MFL, C, JS and PHP adapters; `watch`; local, cell and colony executors; `--shard`; opt-in cache.** Numbers: [docs/BENCH.md](docs/BENCH.md). See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ```sh
 ./build.sh                       # needs machin + a C compiler -> ./matest
@@ -12,6 +12,7 @@ matest init                      # writes matest.json
 matest list
 matest run --executor cell      # one jail per file (needs cell on PATH)
 matest run --executor colony --shards 4   # one colony job per shard (COLONY_SERVER set)
+matest watch                      # foreground; reruns changed files, one JSON result per change
 matest run --human               # JSON on stdout, progress + failures on stderr
 matest guide                     # the embedded manual (JSON)
 ```
@@ -27,4 +28,6 @@ Verify a build: `conformance/run.sh ./matest`.
 
 JS tests: `lang: js` runs plain `*.test.js` with a Jest-compatible core (no module mocks, fake timers, jsdom, snapshots or `.only`).
 
-Not yet built (and not advertised by `help-json`): update, telemetry, PHP adapter, snapshots, repo sync for colony nodes.
+PHP tests: `describe/test/test_skip/test_todo/test_each/expect(...)->toBe(...)` (PHP 5.6+).
+
+Not yet built (and not advertised by `help-json`): update, telemetry, snapshots, repo sync for colony nodes, daemon lifecycle for watch.

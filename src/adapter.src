@@ -8,19 +8,19 @@ func ev_err(msg) { return Ev{"suite_error", "", "errored", "", "", 0, msg, "", 0
 func ev_plain(kind) { return Ev{kind, "", "", "", "", 0, "", "", 0, 0, "", "", "", ""} }
 
 func adapter_main(lang, verb, file) {
-    if lang != "mfl" && lang != "c" && lang != "js" {
+    if lang != "mfl" && lang != "c" && lang != "js" && lang != "php" {
         eprintln("unknown adapter: " + lang)
         exit(80)
     }
     suite := parse(env("MATEST_SUITE"), Suite{})
     if verb == "list" {
         gran := "assertion"
-        if lang == "c" || lang == "js" { gran = "test" }
+        if lang == "c" || lang == "js" || lang == "php" { gran = "test" }
         println("{\"protocol\":\"0.1\",\"adapter\":\"matest-" + lang + "\",\"adapter_version\":\"" + matest_version() + "\",\"lang\":\"" + lang + "\",\"dynamic\":true,\"granularity\":\"" + gran + "\",\"tests\":[]}")
         exit(0)
     }
     if verb != "run" {
-        eprintln("usage: matest adapter mfl|c|js list|run <file>")
+        eprintln("usage: matest adapter mfl|c|js|php list|run <file>")
         exit(80)
     }
     frame(Ev{"hello", "", "", "", "", 0, "", "", 0, 0, "matest-" + lang, matest_version(), "0.1", lang})
@@ -42,6 +42,13 @@ func adapter_main(lang, verb, file) {
         if node == "" { node = "node" }
         write_file(base + ".mjs", js_rt())
         prefix = sh_q(node) + " " + sh_q(base + ".mjs") + " " + sh_q(file)
+        ok = true
+    }
+    if lang == "php" {
+        php := env("PHP")
+        if php == "" { php = "php" }
+        write_file(base + ".php", php_rt())
+        prefix = sh_q(php) + " " + sh_q(base + ".php") + " " + sh_q(file)
         ok = true
     }
     if ok { run_prog(prefix, suite) }

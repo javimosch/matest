@@ -8,7 +8,8 @@ chk() { N=$((N+1)); if [ "$2" = "$3" ]; then echo "  ok   $1"; else echo "  FAIL
 val() { python3 -c "import json,sys;d=json.load(open('$1'));print($2)"; }
 EXECS="local"; command -v cell >/dev/null && EXECS="local cell"
 for ex in $EXECS; do
-  for lang in mfl c js; do
+  LANGS="mfl c js"; command -v php >/dev/null && LANGS="$LANGS php"
+  for lang in $LANGS; do
     echo "== $lang / $ex"
     cd "$HERE/fixtures/$lang"; mkdir -p .matest; O=.matest/o.json
     "$M" run --executor $ex > "$O" 2>/dev/null; rc=$?
@@ -20,6 +21,12 @@ for ex in $EXECS; do
       chk "syntax error is errored, not green" "$(val $O "[t['error']['type'] for t in d['tests'] if t['file'].endswith('bad_test.src')][0]")" suite_error
       chk "missing summary is errored" "$(val $O "[t['status'] for t in d['tests'] if t['file'].endswith('nosum_test.src')][0]")" errored
       chk "glued frame parsed" "$(val $O "[f['passed'] for f in d['files'] if f['path'].endswith('pass_test.src')][0]")" 2
+    elif [ $lang = php ]; then
+      chk "one assertion failure" "$(val $O "d['summary']['failed']")" 1
+      chk "notice + parse error are errored" "$(val $O "d['summary']['errored']")" 2
+      chk "skip+todo counted as skipped" "$(val $O "d['summary']['skipped']")" 2
+      chk "output before a frame still parsed" "$(val $O "[f['passed'] for f in d['files'] if f['path'].endswith('a_test.php')][0]")" 5
+      chk "failure location is the test file" "$(val $O "[t['error']['location'] for t in d['tests'] if t['name'].endswith('wrong')][0]")" a_test.php:4
     elif [ $lang = js ]; then
       chk "one assertion failure" "$(val $O "d['summary']['failed']")" 1
       chk "crash + syntax error are errored" "$(val $O "d['summary']['errored']")" 2
@@ -42,6 +49,11 @@ echo "== concurrency (c, 60 files, 8 jobs: shared-header race regression)"
 cd "$HERE/fixtures/c"; mkdir -p .matest; python3 "$HERE/../bench/gen.py" 60 3 .matest/corpus > /dev/null
 cd .matest/corpus/c; "$M" run --jobs 8 > /dev/null 2>&1; chk "60 concurrent C files all pass" $? 0
 cd "$HERE/fixtures/c"; rm -rf .matest
+echo "== watch (mfl, one pass)"
+cd "$HERE/fixtures/mfl"; mkdir -p .matest
+"$M" watch tests/pass_test.src --max-runs 1 --interval-ms 100 > .matest/w.json 2>/dev/null; chk "watch --max-runs 1 exits with the run's status" $? 0
+chk "watch prints one result document per run" "$(wc -l < .matest/w.json | tr -d ' ')" 1
+rm -rf .matest
 echo "== cache + shard (mfl)"
 cd "$HERE/fixtures/mfl"; rm -rf .matest/cache; mkdir -p .matest; O=.matest/o.json
 "$M" run tests/pass_test.src --cache > /dev/null 2>&1

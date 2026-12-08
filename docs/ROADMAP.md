@@ -41,8 +41,19 @@ snapshots, `.only`. Benchmarked like-for-like in [BENCH.md](BENCH.md): ≈25% sl
 than jest, ≈2.4× faster than vitest on 200 trivial files; **no speed win over jest is claimed**.
 Idea, not scheduled: opt-in warm node worker (trades per-file isolation for startup).
 
-## M5 — PHP adapter, watch mode — v0.6.0
-PHP adapter; `watch` via the daemon spec (`serve`/`daemon`/`/_health`).
+## M5 — PHP adapter, watch mode — **v0.6.0**
+PHP adapter (`lang: php`, PHP 5.6+, plain test files with `describe/test/expect(...)->toBe()...`,
+own JSON encoder so it needs no extension and works in a jail). `matest watch`: foreground,
+polls mtimes of tests/srcs/inputs/config, reruns `run --cache` on change, one result per
+run on stdout. **Decision:** no `daemon start|stop|status` — a conformant lifecycle needs
+fcntl-lock PID verification and child-process termination that MFL does not give natively,
+so `watch` is foreground and an agent runs it under its own supervisor. Revisit on demand.
+
+## Still open
+- `update` (cli-update-spec): needs a public `/version` endpoint serving `{version, download, sha256}`;
+  GitHub releases alone do not provide that shape. `telemetry`: needs a collector URL. Both need a hosting decision.
+- JS: snapshots, `.only`, module mocks. Opt-in warm node worker. PHP: mocks, per-test timeouts.
+- colony: repo sync to nodes (today: shared path), multi-node run on real hardware.
 
 ## Later
 spore runtime class for kernel-level tests; dependency-aware cache (needs

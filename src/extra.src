@@ -117,3 +117,62 @@ func cache_store(key, fr) {
     mkdir(".matest/cache")
     write_file(".matest/cache/" + key + ".json", json(fr))
 }
+
+// ---- watch: foreground, polling. One result document per change on stdout.
+func watch_fp(c, pos) {
+    files, suites := selected(c, pos)
+    acc := ""
+    seen := make(map[string]bool)
+    i := 0
+    while i < len(files) {
+        for _, f := range [][]string{[]string{files[i]}, glob_all(suites[i].srcs), glob_all(suites[i].inputs)} {
+            for _, g := range f {
+                if !has(seen, g) {
+                    seen[g] = true
+                    k, sz, mt := stat(g)
+                    acc = acc + g + ":" + str(sz) + ":" + str(mt) + ";"
+                }
+            }
+        }
+        i = i + 1
+    }
+    k2, sz2, mt2 := stat("matest.json")
+    return acc + "cfg:" + str(sz2) + ":" + str(mt2) + ";n=" + str(len(files))
+}
+
+func cmd_watch(a) {
+    interval := parse_int(flag_val(a, "--interval-ms"))
+    if interval <= 0 { interval = 1000 }
+    maxruns := parse_int(flag_val(a, "--max-runs"))
+    fwd := ""
+    skip := false
+    ai := 0
+    for _, x := range a {
+        ai = ai + 1
+        if ai == 1 { continue }
+        if skip { skip = false  continue }
+        if x == "--interval-ms" || x == "--max-runs" { skip = true  continue }
+        fwd = fwd + " " + sh_q(x)
+    }
+    c := load_config(a)
+    pos := positionals(a)
+    self := args()[0]
+    last := ""
+    runs := 0
+    rc := 0
+    eprintln("matest: watching (poll " + str(interval) + " ms); one result per change on stdout; stop with SIGTERM/SIGINT")
+    while true {
+        fp := watch_fp(c, pos)
+        if fp != last {
+            last = fp
+            code, out, err := exec(sh_q(self) + " run --cache" + fwd)
+            rc = code
+            line := trim(out)
+            if line != "" { println(replace(line, "\n", " ")) }
+            eprintln("matest: run " + str(runs + 1) + " exit " + str(code))
+            runs = runs + 1
+            if maxruns > 0 && runs >= maxruns { exit(rc) }
+        }
+        sleep(interval)
+    }
+}

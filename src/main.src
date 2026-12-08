@@ -1,6 +1,6 @@
 // matest — language-agnostic, agent-first test orchestrator. See docs/ and PROTOCOL.md.
 
-func matest_version() { return "0.5.0" }
+func matest_version() { return "0.6.0" }
 
 func fix(s) { return replace(s, "\"etype\":", "\"type\":") }
 
@@ -28,7 +28,7 @@ func has_flag(a, name) {
 func positionals(a) {
     out := []string{}
     valued := make(map[string]bool)
-    for _, k := range []string{"--filter", "--seed", "--jobs", "--timeout-ms", "--config", "--executor", "--kind", "--context", "--shard", "--shards", "--deadline-ms"} { valued[k] = true }
+    for _, k := range []string{"--filter", "--seed", "--jobs", "--timeout-ms", "--config", "--executor", "--kind", "--context", "--shard", "--shards", "--deadline-ms", "--interval-ms", "--max-runs"} { valued[k] = true }
     i := 1
     while i < len(a) {
         x := a[i]
@@ -245,7 +245,7 @@ func main() {
     rest := []string{}
     i := 1
     while i < len(a) { rest = append(rest, a[i])  i = i + 1 }
-    if c == "run" { cmd_run(rest) } else if c == "list" { cmd_list(rest) } else if c == "init" { cmd_init() } else if c == "feedback" { cmd_feedback(rest) } else if c == "why" { cmd_why(rest) } else if c == "clean" { cmd_clean() } else if c == "guide" { println(guide_json()) } else if c == "help-json" || c == "--help-json" || c == "help" || c == "--help" { println(help_json()) } else if c == "version" || c == "--version" { println("{\"ok\":true,\"tool\":\"matest\",\"version\":\"" + matest_version() + "\"}") } else {
+    if c == "run" { cmd_run(rest) } else if c == "list" { cmd_list(rest) } else if c == "init" { cmd_init() } else if c == "feedback" { cmd_feedback(rest) } else if c == "why" { cmd_why(rest) } else if c == "clean" { cmd_clean() } else if c == "watch" { cmd_watch(rest) } else if c == "guide" { println(guide_json()) } else if c == "help-json" || c == "--help-json" || c == "help" || c == "--help" { println(help_json()) } else if c == "version" || c == "--version" { println("{\"ok\":true,\"tool\":\"matest\",\"version\":\"" + matest_version() + "\"}") } else {
         fail_exit(80, "invalid_arguments", "unknown command: " + c, []string{"matest help-json"}, false)
     }
 }

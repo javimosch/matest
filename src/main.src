@@ -28,7 +28,7 @@ func has_flag(a, name) {
 func positionals(a) {
     out := []string{}
     valued := make(map[string]bool)
-    for _, k := range []string{"--filter", "--seed", "--jobs", "--timeout-ms", "--config", "--executor", "--kind", "--context", "--shard", "--shards", "--deadline-ms", "--interval-ms", "--max-runs", "--jest-config", "--coverage-dir", "--coverage-provider", "--coverage-reporter", "--vitest-config"} { valued[k] = true }
+    for _, k := range []string{"--filter", "--seed", "--jobs", "--timeout-ms", "--config", "--executor", "--kind", "--context", "--shard", "--shards", "--deadline-ms", "--interval-ms", "--max-runs", "--jest-config", "--coverage-dir", "--coverage-provider", "--coverage-reporter", "--vitest-config", "--phpunit-config", "--phpunit-testsuite", "--phpunit-args"} { valued[k] = true }
     i := 1
     while i < len(a) {
         x := a[i]
@@ -155,6 +155,77 @@ func jest_args(r) {
         i = i + 1
     }
     return o
+}
+
+// phpunit_args: `matest phpunit [phpunit options]`. Selection options that phpunit understands itself
+// (--filter, --group, --exclude-group, --testsuite) are handed to every phpunit process as they are.
+func phpunit_args(r) {
+    o := []string{"run", "--human", "--phpunit"}
+    pass := ""
+    i := 1
+    while i < len(r) {
+        x := r[i]
+        k := x
+        v := ""
+        has_v := false
+        if has_prefix(x, "--") && contains(x, "=") {
+            p := split(x, "=")
+            k = p[0]
+            v = substr(x, len(k) + 1, len(x))
+            has_v = true
+        }
+        takes := k == "--filter" || k == "--group" || k == "--exclude-group" || k == "--testsuite" || k == "-c" || k == "--configuration" || k == "--jobs" || k == "-j" || k == "--processes" || k == "-p"
+        if takes && !has_v && i + 1 < len(r) {
+            v = r[i + 1]
+            i = i + 1
+        }
+        if k == "--filter" || k == "--group" || k == "--exclude-group" {
+            pass = pass + " " + k + " " + sh_q(v)
+        } else if k == "--testsuite" {
+            o = append(o, "--phpunit-testsuite")
+            o = append(o, v)
+        } else if k == "-c" || k == "--configuration" {
+            o = append(o, "--phpunit-config")
+            o = append(o, v)
+        } else if k == "--jobs" || k == "-j" || k == "--processes" || k == "-p" {
+            o = append(o, "--jobs")
+            o = append(o, v)
+        } else if k == "--stop-on-failure" || k == "--stop-on-error" || k == "--no-coverage" || k == "--colors" || k == "--verbose" || k == "-v" || k == "--debug" || k == "--testdox" || k == "--do-not-cache-result" {
+            if k == "--stop-on-failure" || k == "--stop-on-error" { pass = pass + " " + k }
+        } else if has_prefix(x, "-") {
+            eprintln("matest: phpunit option not supported yet, ignored: " + x)
+        } else {
+            o = append(o, x)
+        }
+        i = i + 1
+    }
+    if pass != "" {
+        o = append(o, "--phpunit-args")
+        o = append(o, trim(pass))
+    }
+    return o
+}
+
+// phpunit_config: the project's phpunit.xml(.dist) read by matest-phpunit.php; one suite run by the project's PHPUnit.
+func phpunit_config(a) {
+    sd := env("MATEST_SCRATCH")
+    if sd == "" { sd = ".matest" }
+    mkdir(sd)
+    mkdir(sd + "/tmp")
+    rt := sd + "/tmp/phpunit-discover.php"
+    write_file(rt, phpunit_rt())
+    php := env("PHP")
+    if php == "" { php = "php" }
+    envs := "MATEST_PHPUNIT_CONFIG=" + sh_q(flag_val(a, "--phpunit-config")) + " MATEST_PHPUNIT_TESTSUITE=" + sh_q(flag_val(a, "--phpunit-testsuite")) + " "
+    code, out, err := exec(envs + sh_q(php) + " " + sh_q(rt) + " --discover")
+    if code != 0 || !json_valid(trim(out)) { fail_exit(80, "invalid_config", "could not read the phpunit config: " + tail_str(err + out, 600), []string{"php --version"}, false) }
+    ji := parse(trim(out), JestInfo{})
+    if !ji.ok { fail_exit(80, "invalid_config", ji.error, []string{}, false) }
+    e := make(map[string]string)
+    e["MATEST_PHPUNIT_CONFIG"] = flag_val(a, "--phpunit-config")
+    e["MATEST_PHPUNIT_ARGS"] = flag_val(a, "--phpunit-args")
+    su := Suite{"phpunit", "phpunit", ji.files, []string{}, e, "", "", "", "", []string{}, ""}
+    return Config{"0.1", []Suite{su}, 0, 0}
 }
 
 // vitest_args: `matest vitest [vitest flags]` is the drop-in for `vitest run ...`. `run` is implied (no watch).
@@ -299,6 +370,7 @@ func jest_config(cfile) {
 func load_config(a) {
     path := flag_val(a, "--config")
     if has_flag(a, "--vitest") { return vitest_config(flag_val(a, "--vitest-config")) }
+    if has_flag(a, "--phpunit") { return phpunit_config(a) }
     jc := flag_val(a, "--jest-config")
     if jc != "" { return jest_config(jc) }
     if path == "" && !file_exists("matest.json") && jest_detect() != "" { return jest_config(jest_detect()) }
@@ -321,7 +393,7 @@ func selected(c, pos) {
             if !file_exists(f) { continue }
             ok := len(pos) == 0
             for _, p := range pos {
-                if f == p || has_prefix(f, p + "/") || ((has_prefix(s.name, "jest") || s.name == "vitest") && contains(f, p)) { ok = true }
+                if f == p || has_prefix(f, p + "/") || ((has_prefix(s.name, "jest") || s.name == "vitest" || s.name == "phpunit") && contains(f, p)) { ok = true }
             }
             if ok {
                 files = append(files, f)
@@ -470,7 +542,7 @@ func cmd_run(a) {
     buckets := make(map[string][]int)
     border := []string{}
     for _, k := range pend {
-        if warm && suites[k].lang == "js" && suites[k].warm != "off" && suites[k].adapter == "" {
+        if (warm && suites[k].lang == "js" && suites[k].warm != "off" && suites[k].adapter == "") || (ex == "local" && suites[k].lang == "phpunit") {
             if !has(buckets, suites[k].name) { border = append(border, suites[k].name) }
             buckets[suites[k].name] = append(buckets[suites[k].name], k)
         } else {
@@ -589,7 +661,7 @@ func main() {
     rest := []string{}
     i := 1
     while i < len(a) { rest = append(rest, a[i])  i = i + 1 }
-    if c == "jest" { cmd_run(jest_args(rest)) } else if c == "vitest" { cmd_run(vitest_args(rest)) } else if c == "run" { cmd_run(rest) } else if c == "list" { cmd_list(rest) } else if c == "init" { cmd_init() } else if c == "feedback" { cmd_feedback(rest) } else if c == "why" { cmd_why(rest) } else if c == "clean" { cmd_clean() } else if c == "watch" { cmd_watch(rest) } else if c == "guide" { println(guide_json()) } else if c == "help-json" || c == "--help-json" || c == "help" || c == "--help" { println(help_json()) } else if c == "version" || c == "--version" { println("{\"ok\":true,\"tool\":\"matest\",\"version\":\"" + matest_version() + "\"}") } else {
+    if c == "phpunit" { cmd_run(phpunit_args(rest)) } else if c == "jest" { cmd_run(jest_args(rest)) } else if c == "vitest" { cmd_run(vitest_args(rest)) } else if c == "run" { cmd_run(rest) } else if c == "list" { cmd_list(rest) } else if c == "init" { cmd_init() } else if c == "feedback" { cmd_feedback(rest) } else if c == "why" { cmd_why(rest) } else if c == "clean" { cmd_clean() } else if c == "watch" { cmd_watch(rest) } else if c == "guide" { println(guide_json()) } else if c == "help-json" || c == "--help-json" || c == "help" || c == "--help" { println(help_json()) } else if c == "version" || c == "--version" { println("{\"ok\":true,\"tool\":\"matest\",\"version\":\"" + matest_version() + "\"}") } else {
         fail_exit(80, "invalid_arguments", "unknown command: " + c, []string{"matest help-json"}, false)
     }
 }

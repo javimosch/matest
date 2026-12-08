@@ -8,20 +8,41 @@ func ev_err(msg) { return Ev{"suite_error", "", "errored", "", "", 0, msg, "", 0
 func ev_plain(kind) { return Ev{kind, "", "", "", "", 0, "", "", 0, 0, "", "", "", "", 0, 0, 0, 0, 0} }
 
 func adapter_main(lang, verb, file) {
-    if lang != "mfl" && lang != "c" && lang != "js" && lang != "php" {
+    if lang != "mfl" && lang != "c" && lang != "js" && lang != "php" && lang != "phpunit" {
         eprintln("unknown adapter: " + lang)
         exit(80)
     }
     suite := parse(env("MATEST_SUITE"), Suite{})
     if verb == "run-batch" {
-        if lang != "js" { fail_exit(80, "invalid_arguments", "run-batch is only implemented for js", []string{}, false) }
-        js_batch(suite)
+        if lang != "js" && lang != "phpunit" { fail_exit(80, "invalid_arguments", "run-batch is only implemented for js and phpunit", []string{}, false) }
+        js_batch(suite, lang)
         exit(0)
     }
     if verb == "list" {
         gran := "assertion"
         if lang == "c" || lang == "js" || lang == "php" { gran = "test" }
         println("{\"protocol\":\"0.1\",\"adapter\":\"matest-" + lang + "\",\"adapter_version\":\"" + matest_version() + "\",\"lang\":\"" + lang + "\",\"dynamic\":true,\"granularity\":\"" + gran + "\",\"tests\":[]}")
+        exit(0)
+    }
+    if lang == "phpunit" && verb == "run" {
+        // one file = a batch of one, through the same path
+        frame(Ev{"hello", "", "", "", "", 0, "", "", 0, 0, "matest-phpunit", matest_version(), "0.1", "phpunit", 0, 0, 0, 0, 0})
+        sd := env("MATEST_SCRATCH")
+        if sd == "" { sd = ".matest" }
+        mkdir(sd)
+        mkdir(sd + "/tmp")
+        rt := sd + "/tmp/single-" + substr(sha256(file), 0, 10) + ".php"
+        write_file(rt, phpunit_rt())
+        php := env("PHP")
+        if php == "" { php = "php" }
+        envs := "MATEST_FILES=" + sh_q(file) + " "
+        for _, k := range keys(suite.env) { envs = envs + k + "=" + sh_q(suite.env[k]) + " " }
+        code, out, err := exec(envs + sh_q(php) + " " + sh_q(rt) + " --batch")
+        for _, line := range split(out, "\n") {
+            if has_prefix(line, "@@matest ") && !contains(line, "\"event\":\"file_begin\"") && !contains(line, "\"event\":\"file_end\"") { println(line) }
+        }
+        if !contains(out, "\"event\":\"summary\"") { frame(ev_err("no summary (exit " + str(code) + "): " + tail_str(err, 600))) }
+        frame(ev_plain("done"))
         exit(0)
     }
     if verb != "run" {
@@ -123,7 +144,7 @@ func bin_path(b) {
 // js_batch: run every file in $MATEST_FILES in one node process (worker_thread per
 // file), then re-emit each file as a complete single-file stream (hello..done)
 // bracketed by file_begin/file_end. Files the process never reached get a suite_error.
-func js_batch(suite) {
+func js_batch(suite, lang) {
     sd := env("MATEST_SCRATCH")
     if sd == "" { sd = ".matest" }
     mkdir(sd)
@@ -131,9 +152,17 @@ func js_batch(suite) {
     files := []string{}
     for _, f := range split(env("MATEST_FILES"), "\n") { if f != "" { files = append(files, f) } }
     rt := sd + "/tmp/batch-" + substr(sha256(env("MATEST_FILES")), 0, 10) + ".mjs"
-    write_file(rt, js_rt())
     node := env("NODE")
     if node == "" { node = "node" }
+    if lang == "phpunit" {
+        // the project's own PHPUnit, through matest-phpunit.php (one phpunit process for this batch)
+        rt = sd + "/tmp/batch-" + substr(sha256(env("MATEST_FILES")), 0, 10) + ".php"
+        write_file(rt, phpunit_rt())
+        node = env("PHP")
+        if node == "" { node = "php" }
+    } else {
+        write_file(rt, js_rt())
+    }
     limit := parse_int(env("MATEST_FILE_TIMEOUT_S"))
     if limit <= 0 { limit = 120 }
     envs := ""
@@ -159,7 +188,7 @@ func js_batch(suite) {
     }
     for _, f := range files {
         frame(Ev{"file_begin", f, "", "", "", 0, "", "", 0, 0, "", "", "", "", 0, 0, 0, 0, 0})
-        frame(Ev{"hello", "", "", "", "", 0, "", "", 0, 0, "matest-js", matest_version(), "0.1", "js", 0, 0, 0, 0, 0})
+        frame(Ev{"hello", "", "", "", "", 0, "", "", 0, 0, "matest-" + lang, matest_version(), "0.1", lang, 0, 0, 0, 0, 0})
         if has(segs, f) {
             print(segs[f])
             if !contains(segs[f], "\"event\":\"summary\"") { frame(ev_err("no summary from this file's worker")) }

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit bootstrap="tests/bootstrap.php" beStrictAboutTestsThatDoNotTestAnything="true">
+  <testsuites>
+    <testsuite name="unit"><directory>tests</directory><exclude>tests/Slow</exclude></testsuite>
+    <testsuite name="slow"><directory>tests/Slow</directory></testsuite>
+  </testsuites>
+</phpunit>

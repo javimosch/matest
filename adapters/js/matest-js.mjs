@@ -3,36 +3,21 @@
 // jest.fn / jest.spyOn. NOT implemented: module mocking, fake timers, jsdom, snapshots, .only.
 import { writeSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { resolve } from 'node:path';
+import { resolve, dirname } from 'node:path';
 import { inspect, isDeepStrictEqual } from 'node:util';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+import { createRequire } from 'node:module';
 
 const out = (o) => writeSync(1, '\n@@matest ' + JSON.stringify(o) + '\n');
 
-// ---- batch (warm) mode: one node process, one worker_thread (fresh V8 isolate,
-// fresh globals and module cache) per file, run one after another.
-if (process.argv[2] === '--batch') {
-  const { Worker } = await import('node:worker_threads');
-  const files = (process.env.MATEST_FILES || '').split('\n').filter(Boolean);
-  for (const f of files) {
-    out({ event: 'file_begin', name: f });
-    const t0 = Date.now();
-    let buf = '';
-    await new Promise((res) => {
-      const w = new Worker(new URL(import.meta.url), { argv: [f], stdout: true, stderr: true });
-      w.stdout.on('data', (d) => { buf += d; });
-      w.stderr.on('data', (d) => { process.stderr.write(d); });
-      w.on('error', (e) => { out({ event: 'suite_error', status: 'errored', message: 'worker failed: ' + String((e && e.stack) || e).slice(0, 800) }); });
-      w.on('exit', () => res());
-    });
-    if (buf) writeSync(1, buf.endsWith('\n') ? buf : buf + '\n');
-    out({ event: 'file_end', name: f, ms: Date.now() - t0 });
-  }
-  process.exit(0);
-}
 const TMO = parseInt(process.env.MATEST_TIMEOUT_MS || '5000', 10);
 const file = resolve(process.argv[2]);
 const show = (v) => (typeof v === 'string' ? v : inspect(v, { depth: 4, breakLength: Infinity }));
 
+const tag = (v) => Object.prototype.toString.call(v);
+class Fail extends Error { constructor(msg, expected, actual) { super(msg); this.expected = expected; this.actual = actual; } }
+function makeApi(file) {
 // ---- tree ------------------------------------------------------------------------------
 const root = { name: '', kids: [], before: [], after: [], beforeEach: [], afterEach: [] };
 let cur = root;
@@ -56,19 +41,18 @@ function describe(name, fn) {
 describe.skip = (name, fn) => { describe(name, () => {}); };
 describe.only = describe;
 describe.each = (rows) => (name, fn) => rows.forEach((r, i) => describe(name + ' #' + i, () => fn(...(Array.isArray(r) ? r : [r]))));
-Object.assign(globalThis, {
+const G = {
   describe, test, it: test,
   beforeAll: (f) => cur.before.push(f), afterAll: (f) => cur.after.push(f),
   beforeEach: (f) => cur.beforeEach.push(f), afterEach: (f) => cur.afterEach.push(f),
-});
+};
 
 // ---- expect ----------------------------------------------------------------------------
-class Fail extends Error { constructor(msg, expected, actual) { super(msg); this.expected = expected; this.actual = actual; } }
 function eq(a, b) {
   if (Object.is(a, b)) return true;
   if (a && b && typeof a === 'object' && typeof b === 'object') {
     if (Array.isArray(a) !== Array.isArray(b)) return false;
-    if (a instanceof Date && b instanceof Date) return a.getTime() === b.getTime();
+    if (tag(a) === '[object Date]' && tag(b) === '[object Date]') return a.getTime() === b.getTime();
     const ka = Object.keys(a).filter((k) => a[k] !== undefined), kb = Object.keys(b).filter((k) => b[k] !== undefined);
     return ka.length === kb.length && ka.every((k) => eq(a[k], b[k]));
   }
@@ -95,13 +79,13 @@ function matchers(actual, neg) {
     toContainEqual: (e) => chk([...actual].some((x) => eq(x, e)), `expected ${show(actual)} to contain equal ${show(e)}`, e),
     toHaveLength: (n) => chk(actual != null && actual.length === n, `expected length ${show(actual && actual.length)} to be ${n}`, n, actual && actual.length),
     toHaveProperty: (p, v) => { const parts = String(p).split('.'); let o = actual, ok = true; for (const k of parts) { if (o != null && k in Object(o)) o = o[k]; else { ok = false; break; } } chk(ok && (arguments.length < 2 || v === undefined || eq(o, v)), `expected ${show(actual)} to have property ${p}`, p); },
-    toMatch: (r) => chk(typeof r === 'string' ? String(actual).includes(r) : r.test(String(actual)), `expected ${show(actual)} to match ${show(r)}`, r),
+    toMatch: (r) => chk(typeof r === 'string' ? String(actual).includes(r) : (tag(r) === '[object RegExp]' ? r.test(String(actual)) : false), `expected ${show(actual)} to match ${show(r)}`, r),
     toMatchObject: (e) => chk(Object.keys(e).every((k) => eq(actual && actual[k], e[k])), `expected ${show(actual)} to match object ${show(e)}`, e),
     toBeInstanceOf: (c) => chk(actual instanceof c, `expected ${show(actual)} to be instance of ${c && c.name}`, c && c.name),
     toThrow: (e) => {
       let thrown, did = false;
       try { actual(); } catch (x) { did = true; thrown = x; }
-      const okmsg = !e || (typeof e === 'string' ? String(thrown && thrown.message).includes(e) : e instanceof RegExp ? e.test(String(thrown && thrown.message)) : typeof e === 'function' ? thrown instanceof e : true);
+      const okmsg = !e || (typeof e === 'string' ? String(thrown && thrown.message).includes(e) : tag(e) === '[object RegExp]' ? e.test(String(thrown && thrown.message)) : typeof e === 'function' ? thrown instanceof e : true);
       chk(did && okmsg, did ? `thrown ${show(thrown && thrown.message)} did not match ${show(e)}` : 'expected function to throw', e === undefined ? 'a throw' : e, did ? thrown && thrown.message : 'no throw');
     },
     toHaveBeenCalled: () => chk(actual.mock.calls.length > 0, 'expected mock to have been called', 'called', actual.mock.calls.length + ' calls'),
@@ -121,7 +105,7 @@ function expect(actual) {
   api.rejects = wrap(actual, true);
   return api;
 }
-globalThis.expect = expect;
+G.expect = expect;
 function fn(impl) {
   const f = function (...a) { f.mock.calls.push(a); const r = (f._impl || impl) ? (f._impl || impl).apply(this, a) : undefined; f.mock.results.push(r); return r; };
   f.mock = { calls: [], results: [] };
@@ -130,7 +114,7 @@ function fn(impl) {
   f.mockClear = () => { f.mock.calls = []; f.mock.results = []; return f; };
   return f;
 }
-globalThis.jest = { fn, spyOn: (o, k) => { const orig = o[k]; const s = fn(orig); o[k] = s; s.mockRestore = () => { o[k] = orig; }; return s; } };
+G.jest = { fn, spyOn: (o, k) => { const orig = o[k]; const s = fn(orig); o[k] = s; s.mockRestore = () => { o[k] = orig; }; return s; } };
 
 // ---- run -------------------------------------------------------------------------------
 const loc = (e) => { const m = String((e && e.stack) || '').split('\n').find((l) => l.includes(file)); const r = m && m.match(/(?::)(\d+)(?::\d+)\)?\s*$/); return r ? file.split('/').slice(-1)[0] + ':' + r[1] : ''; };
@@ -155,13 +139,66 @@ async function runNode(s, path, bef, aft) {
   }
   for (const h of s.after) await call(h);
 }
-try {
-  await import(pathToFileURL(file).href);
-} catch (e) {
-  out({ event: 'suite_error', status: 'errored', message: 'load failed: ' + String((e && e.stack) || e).slice(0, 800) });
+  return { G, run: () => runNode(root, [], root.beforeEach, root.afterEach) };
+}
+const ESM = /^\s*(import\s[^(]|import\{|export\s)/m;
+async function runFileHere(f) {
+  // cold / worker-thread path: real module loading, globals on this realm
+  const api = makeApi(f);
+  Object.assign(globalThis, api.G);
+  try { await import(pathToFileURL(f).href); }
+  catch (e) { out({ event: 'suite_error', status: 'errored', message: 'load failed: ' + String((e && e.stack) || e).slice(0, 800) }); out({ event: 'summary', passed: 0, failed: 0 }); return; }
+  await api.run();
   out({ event: 'summary', passed: 0, failed: 0 });
+}
+const requireCache = createRequire(import.meta.url).cache;
+async function runFileInContext(f) {
+  // warm path, jest's model: a fresh vm context (new global realm) per file,
+  // require() cache cleared between files
+  for (const k of Object.keys(requireCache)) delete requireCache[k];
+  const api = makeApi(f);
+  const proc = Object.create(process);
+  proc.exit = () => {};   // a test file cannot end the batch
+  const req = createRequire(f);
+  const mod = { exports: {} };
+  const ctx = vm.createContext({ ...api.G, console, process: proc, Buffer, URL, URLSearchParams, TextEncoder, TextDecoder,
+    setTimeout, clearTimeout, setInterval, clearInterval, setImmediate, clearImmediate, queueMicrotask, structuredClone,
+    require: req, module: mod, exports: mod.exports, __filename: f, __dirname: dirname(f) });
+  vm.runInContext('globalThis.global = globalThis', ctx);
+  try { new vm.Script(readFileSync(f, 'utf8'), { filename: f }).runInContext(ctx); }
+  catch (e) { out({ event: 'suite_error', status: 'errored', message: 'load failed: ' + String((e && e.stack) || e).slice(0, 800) }); out({ event: 'summary', passed: 0, failed: 0 }); return; }
+  await api.run();
+  await new Promise((r) => setImmediate(r));   // let the file's own 0-ms timers fire while it is current
+  out({ event: 'summary', passed: 0, failed: 0 });
+}
+if (process.argv[2] === '--batch') {
+  const { Worker } = await import('node:worker_threads');
+  const files = (process.env.MATEST_FILES || '').split('\n').filter(Boolean);
+  let current = '';
+  process.on('uncaughtException', (e) => out({ event: 'suite_error', status: 'errored', message: 'uncaught in ' + current + ': ' + String((e && e.message) || e).slice(0, 400) }));
+  process.on('unhandledRejection', (e) => out({ event: 'suite_error', status: 'errored', message: 'unhandled rejection in ' + current + ': ' + String((e && e.message) || e).slice(0, 400) }));
+  for (const f of files) {
+    current = f;
+    out({ event: 'file_begin', name: f });
+    const t0 = Date.now();
+    let src = '';
+    try { src = readFileSync(resolve(f), 'utf8'); } catch (e) { src = ''; }
+    if (ESM.test(src)) {
+      let buf = '';
+      await new Promise((res) => {
+        const w = new Worker(new URL(import.meta.url), { argv: [f], stdout: true, stderr: true });
+        w.stdout.on('data', (d) => { buf += d; });
+        w.stderr.on('data', (d) => { process.stderr.write(d); });
+        w.on('error', (e) => { out({ event: 'suite_error', status: 'errored', message: 'worker failed: ' + String((e && e.stack) || e).slice(0, 800) }); });
+        w.on('exit', () => res());
+      });
+      if (buf) writeSync(1, buf.endsWith('\n') ? buf : buf + '\n');
+    } else {
+      await runFileInContext(resolve(f));
+    }
+    out({ event: 'file_end', name: f, ms: Date.now() - t0 });
+  }
   process.exit(0);
 }
-await runNode(root, [], root.beforeEach, root.afterEach);
-out({ event: 'summary', passed: 0, failed: 0 });
+await runFileHere(file);
 process.exit(0);

@@ -49,10 +49,10 @@ echo "== concurrency (c, 24 files, 8 jobs: shared-header race regression)"
 cd "$HERE/fixtures/c"; mkdir -p .matest; python3 "$HERE/../bench/gen.py" 24 3 .matest/corpus > /dev/null
 cd .matest/corpus/c; "$M" run --jobs 8 > /dev/null 2>&1; chk "24 concurrent C files all pass" $? 0
 cd "$HERE/fixtures/c"; rm -rf .matest
-echo "== js warm mode: isolation (one node, worker_thread per file)"
+echo "== js warm mode: isolation (one node, vm context per file, ESM via worker)"
 cd "$HERE/fixtures/jsiso"; mkdir -p .matest
 "$M" run --jobs 1 > .matest/w.json 2>/dev/null; chk "warm: globals do not leak between files, exit() does not kill the batch" $? 0
-chk "warm: all 4 files reported" "$(val .matest/w.json "d['summary']['passed']")" 4
+chk "warm: all 6 files reported (incl. ESM fallback, require)" "$(val .matest/w.json "d['summary']['passed']")" 6
 rm -rf .matest
 echo "== watch (mfl, one pass)"
 cd "$HERE/fixtures/mfl"; mkdir -p .matest

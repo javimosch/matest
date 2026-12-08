@@ -20,5 +20,5 @@ sig() { python3 -c "import json;d=json.load(open('$1'));print(sorted((t['file'],
 FAIL=0
 [ "$L" = 90 ] && [ "$K" = 90 ] && echo "  ok   both exit 90" || { echo "  FAIL exit local=$L colony=$K"; FAIL=1; }
 [ "$(sig .matest/local.json)" = "$(sig .matest/colony.json)" ] && echo "  ok   colony result == local result" || { echo "  FAIL results differ"; echo "   local : $(sig .matest/local.json)"; echo "   colony: $(sig .matest/colony.json)"; python3 -c "import json;d=json.load(open('.matest/colony.json'));[print('   colony error:',t['file'],t['error']['type'],t['error']['message'][:400]) for t in d['tests'] if t['status']=='errored']"; FAIL=1; }
-rm -rf .matest
+[ $FAIL -eq 0 ] && rm -rf .matest
 [ $FAIL -eq 0 ]

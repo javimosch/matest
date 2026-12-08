@@ -19,7 +19,7 @@ func run_file(path, suite, seed, tmo, self, filt, ex, stage) {
     if ex == "cell" {
         mkdir(".matest")
         mkdir(".matest/run")
-        scratch = env("PWD") + "/.matest/run/" + substr(sha256(path + str(now_ms()) + str(seed)), 0, 12)
+        scratch = env("PWD") + "/.matest/run/" + substr(sha256(path), 0, 12)
         mkdir(scratch)
         inner := "/mt/matest adapter " + suite.lang
         if suite.adapter != "" { inner = suite.adapter }

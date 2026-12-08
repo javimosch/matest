@@ -28,7 +28,9 @@ func adapter_main(lang, verb, file) {
     if sd == "" { sd = ".matest" }
     mkdir(sd)
     mkdir(sd + "/tmp")
-    tag := substr(sha256(file + str(now_ms()) + env("MATEST_SEED")), 0, 10)
+    // stable per test file: a rerun overwrites instead of accumulating, and nothing
+    // ever needs deleting automatically (shards share one directory; see `matest clean`)
+    tag := substr(sha256(file), 0, 10)
     base := sd + "/tmp/" + tag
     bin := base + ".bin"
     ok := false

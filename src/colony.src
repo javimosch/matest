@@ -40,15 +40,16 @@ func colony_run(a, c) {
     i := 1
     while i <= shards {
         nm := "mt-" + rid + "-" + str(i)
-        inner := "PATH=/usr/local/bin:/usr/bin:/bin:/mt; export PATH; cd /work && exec /mt/matest run --shard " + str(i) + "/" + str(shards) + " --executor local --seed " + str(seed)
+        inner := "PATH=/usr/local/bin:/usr/bin:/bin:/mt; export PATH; cd /work && /mt/matest run --shard " + str(i) + "/" + str(shards) + " --executor local --seed " + str(seed)
         flt := flag_val(a, "--filter")
         if flt != "" { inner = inner + " --filter " + sh_q(flt) }
+        // failing tests are a RESULT, not a job failure: exit 0 so colony never retries the shard
+        inner = inner + "; exit 0"
         job := CJob{nm, "job", []string{"/bin/sh", "-c", inner}, []string{env("PWD") + ":/work:rw", stage + ":/mt:ro"}, []string{"MACHIN=/mt/machin"}, 0}
         jf := ".matest/run/" + nm + ".json"
         write_file(jf, json(job))
         ac, ao, ae := exec("colony apply -f " + sh_q(jf))
         if ac != 0 {
-            rc, ro, re := exec("rm -rf .matest/run")
             colony_fail("colony apply failed: " + tail_str(ao + ae, 300))
         }
         names = append(names, nm)
@@ -78,21 +79,25 @@ func colony_run(a, c) {
     for k, nm := range names {
         lc, lo, le := exec("colony logs " + nm + "-0")
         got := false
+        last := Result{}
         for _, line := range split(lo, "\n") {
             if has_prefix(line, "{\"ok\":") && contains(line, "\"tool\":\"matest\"") {
-                r := parse(line, Result{})
+                last = parse(line, Result{})
                 got = true
-                if !r.ok { ok = false }
-                for _, f := range r.files { frs = append(frs, f) }
-                for _, t := range r.tests { tests = append(tests, t) }
-                s.files = s.files + r.summary.files
-                s.tests = s.tests + r.summary.tests
-                s.passed = s.passed + r.summary.passed
-                s.failed = s.failed + r.summary.failed
-                s.errored = s.errored + r.summary.errored
-                s.skipped = s.skipped + r.summary.skipped
-                s.cached = s.cached + r.summary.cached
             }
+        }
+        if got {
+            r := last
+            if !r.ok { ok = false }
+            for _, f := range r.files { frs = append(frs, f) }
+            for _, t := range r.tests { tests = append(tests, t) }
+            s.files = s.files + r.summary.files
+            s.tests = s.tests + r.summary.tests
+            s.passed = s.passed + r.summary.passed
+            s.failed = s.failed + r.summary.failed
+            s.errored = s.errored + r.summary.errored
+            s.skipped = s.skipped + r.summary.skipped
+            s.cached = s.cached + r.summary.cached
         }
         if !got {
             ok = false
@@ -103,7 +108,6 @@ func colony_run(a, c) {
         }
         dc, dout, de := exec("colony delete " + nm)
     }
-    rc2, ro2, re2 := exec("rm -rf .matest/run")
     s.ms = now_ms() - t0
     if timed_out && ok == true { ok = false }
     r := Result{ok, "0.1", "matest", "r_" + rid, seed, "colony", s, frs, tests}

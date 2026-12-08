@@ -68,14 +68,17 @@ with jsdom (433 test files): every test had the same outcome as under jest, and 
 
 ## A drop-in for vitest
 
-`matest vitest` runs a vitest project: the project's own vite does the transforming and resolving (plugins such
-as plugin-vue, aliases, TypeScript, `import.meta.env`) with vitest's own mock-hoisting plugin, and matest runs the
-modules. `vi.mock` (factories, `importOriginal`, `__mocks__`, automocks), `vi.hoisted`, `vi.importActual`,
+`matest vitest` runs a vitest project on vitest's own vite server (created through `vitest/node`, so every
+transform is byte-identical to vitest's: plugins such as plugin-vue, aliases, TypeScript, `import.meta.env`, mock
+hoisting), and matest runs the modules. `vi.mock` (factories, `importOriginal`, `__mocks__`, automocks), `vi.hoisted`, `vi.importActual`,
 `vi.stubGlobal`/`vi.stubEnv`, fake timers (vitest's defaults), `vi.waitFor`, vitest's `mockReset` semantics,
 `toHaveBeenCalledOnce`/`toBeTypeOf` and friends, happy-dom/jsdom through vitest's own environments, and a fresh
 module graph per test file. Checked on a private Vue 3 + TypeScript app (vitest 4.1, happy-dom, 69 test files,
 1,122 tests): every test had the same outcome as under vitest (`conformance/vitest-compat.sh`).
-Not yet: vitest coverage, snapshots in vitest's format, browser mode, workspaces.
+Coverage goes through vitest's own provider (`@vitest/coverage-v8`): coverage-final.json, lcov.info and the summary
+are byte-identical to vitest's (`conformance/vitest-coverage.sh`), including `reportOnFailure`. Snapshots go
+through `@vitest/snapshot`: `.snap` files and inline snapshots byte-identical to vitest's
+(`conformance/vitest-snapshot.sh`). Not yet: browser mode, workspaces.
 
 ## Faster than jest and vitest on project-shaped code
 
@@ -90,10 +93,11 @@ under both runners (4,000 / 2,000 / 2,000). rbm4 (a shared 10-core VM), node 22.
 | node (`jest.mock`, module chains) | 4 | 2,088 ms | **642 ms** | 3.3× |
 | node | in band | 4,847 ms | **1,355 ms** | 3.6× |
 | web (babel-jest + jsdom) | 4 | 2,578 ms | **1,332 ms** | 1.9× |
-| vite (vitest: TS, `vi.mock`, happy-dom) | 4 | 8,415 ms | **998 ms** | 8.4× |
+| vite (vitest: TS, `vi.mock`, happy-dom) | 4 | 8,412 ms | **1,130 ms** | 7.4× |
 
 Reproduce: `bench/setup-real.sh DIR` (pinned tools), `bench/gen-real.py 200 DIR/js`, `MATEST=./matest bench/bench-real.py DIR`.
-One run on a shared machine (its load went from 1.4 to 3.6 during the minute of runs); the corpora are synthetic, so
+The vite row is v0.16.0, which starts vitest's own server (re-measured the same way; v0.15.0 was 998 ms). One run on a
+shared machine (its load went from 1.4 to 3.6 during the minute of runs); the corpora are synthetic, so
 real suites whose time goes into the tests themselves gain less. The jest-flavoured and vitest-flavoured corpora both
 keep each runner's transform cache warm across the 3 runs.
 

@@ -129,3 +129,8 @@ records wall clock, exit codes and the passed-test count of every run.
 
 Load average 1.41 at the start and 3.62 at the end (shared VM). Not shown here: the real private codebases, which are
 not published; on them matest is verified for identical outcomes, not benchmarked.
+
+### v0.16.0 re-measure of the vite flavour (rbm4, 2026-12-08)
+vitest mode now starts vitest's own server. Same setup and corpus: vitest 4.1 run --maxWorkers=4 8,412 / 8,409 / 8,558 ms
+(median 8,412); matest vitest --maxWorkers=4 1,128 / 1,186 / 1,130 ms (median 1,130), 2,000 tests passed each run;
+load 0.75 → 2.84.

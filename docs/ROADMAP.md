@@ -167,8 +167,18 @@ and `@vitest-environment` comments; the `vi` API and vitest's extra matchers; vi
 **Benchmark** (`bench/gen-real.py`, `bench/bench-real.py`, rbm4): 3.3–3.6× faster than jest 29.7 on a
 `jest.mock`-heavy Node corpus, 1.9× on babel-jest + jsdom, 8.4× faster than vitest 4.1, same test counts.
 
+## M15 — vitest coverage and snapshots — **v0.16.0**
+vitest mode now runs on vitest's own server (`vitest/node` createVitest: all of vitest's plugins, per-environment
+transforms: `client` for happy-dom/jsdom files, `ssr` otherwise), stubbing `/@vite/client` and dropping vite's
+`?import` marker as vitest's runner does. Coverage: V8 precise coverage per test file in vitest's worker format,
+handed to vitest's own coverage provider (onAfterSuiteRun, generateCoverage, reportCoverage), so reports, untested
+files and thresholds are vitest's; `reportOnFailure` honoured. Snapshots: @vitest/snapshot's SnapshotClient (vitest's
+header, ` > ` keys, thrown values snapshotted as `[Error: …]`, `stripSnapshotIndentation`), inline snapshots located
+through a source-mapped stack. Verified: byte-identical reports and .snap/inline files against vitest 4.1.4 on
+fixtures; editour-style app still identical per test (69 files). Benchmark re-measured: 7.4× faster than vitest 4.1.
+
 ## Still open
-- vitest: coverage, vitest-format snapshots, browser mode, workspaces/projects.
+- vitest: browser mode, workspaces/projects.
 - jest drop-in: `jest.mock` in native ESM test files (jest's own support is experimental:
   `jest.unstable_mockModule` under --experimental-vm-modules). Deliberately not chased until a project needs it.
 - `update` (cli-update-spec): needs a public `/version` endpoint serving `{version, download, sha256}`;

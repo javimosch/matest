@@ -15,7 +15,7 @@ How we know we are getting there — each is a measurable gate, not a feeling:
 | Distribution | one run sharded across colony nodes, results identical to local | **met in v0.4.1** on one node, locally and on pve2 CT 203 (`conformance/colony.sh`); multi-node needs a shared repo path, not yet exercised on a real second node |
 | Drop-in for jest | a real jest project runs with `matest jest` and every test has the same outcome as under jest | **met in v0.8.0** on a private 408-file, 9,412-test Node codebase ; coverage identical to jest for both providers since v0.10.0; lcov and snapshots byte-identical in v0.11.0; jsdom + projects in v0.13.0; transforms in v0.14.0, verified on a second (Vue/TS, jest 27) codebase |
 | Drop-in for vitest | a real vitest project runs with `matest vitest`, same outcome per test | **met in v0.15.0** on a private Vue 3 + TS app (69 files, 1,122 tests) |
-| Faster on project-shaped code | jest/vitest-shaped corpora, same test counts | **met in v0.15.0**: 1.9–3.6× vs jest 29.7, 8.4× vs vitest 4.1 (rbm4, `bench/bench-real.py`) |
+| Faster on project-shaped code | jest/vitest-shaped corpora, same test counts | **met in v0.15.0**: 1.9–3.6× vs jest 29.7, 7.4× vs vitest 4.1 (v0.16.0; rbm4, `bench/bench-real.py`) |
 | Language-agnostic for real | the same protocol passes the golden adapter suite for MFL, C, JS, PHP | **met in v0.6.0**: MFL, C, JS and PHP pass the same golden suite (81 checks) under local and cell executors |
 
 Anti-goals we will refuse even if asked: a dependency-graph cache that guesses,

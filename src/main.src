@@ -1,6 +1,6 @@
 // matest — language-agnostic, agent-first test orchestrator. See docs/ and PROTOCOL.md.
 
-func matest_version() { return "0.15.0" }
+func matest_version() { return "0.16.0" }
 
 func fix(s) { return replace(s, "\"etype\":", "\"type\":") }
 
@@ -44,7 +44,7 @@ func positionals(a) {
 
 // coverage_report merges the per-process V8 coverage of this run (JS suites), prints the text table
 // on stderr, writes coverage-summary.json and checks the jest coverageThreshold -> (json, failed).
-func coverage_report(c, dir, run, outd, a) {
+func coverage_report(c, dir, run, outd, a, failed_env) {
     sd := env("MATEST_SCRATCH")
     if sd == "" { sd = ".matest" }
     mkdir(sd + "/tmp")
@@ -52,7 +52,8 @@ func coverage_report(c, dir, run, outd, a) {
     write_file(rt, js_rt())
     node := env("NODE")
     if node == "" { node = "node" }
-    envs := "MATEST_COVERAGE_DIR=" + sh_q(dir) + " MATEST_COV_RUN=" + sh_q(run) + " "
+    envs := "MATEST_COVERAGE_DIR=" + sh_q(dir) + " MATEST_COV_RUN=" + sh_q(run) + " MATEST_TESTS_FAILED=" + failed_env + " "
+    if has_flag(a, "--coverage-report-on-failure") { envs = envs + "MATEST_COVERAGE_REPORT_ON_FAILURE=1 " }
     if outd != "" { envs = envs + "MATEST_COVERAGE_OUT=" + sh_q(outd) + " " }
     // --coverage-reporter may repeat (jest's --coverageReporters)
     reps := ""
@@ -66,6 +67,9 @@ func coverage_report(c, dir, run, outd, a) {
     }
     if reps != "" { envs = envs + "MATEST_COVERAGE_REPORTERS=" + sh_q(reps) + " " }
     for _, su := range c.suites {
+        if su.name == "vitest" {
+            envs = envs + "MATEST_VITEST=" + sh_q(su.env["MATEST_VITEST"]) + " MATEST_VITEST_CONFIG=" + sh_q(su.env["MATEST_VITEST_CONFIG"]) + " "
+        }
         if su.name == "jest" || (has_prefix(su.name, "jest:") && !contains(envs, "MATEST_JEST=")) {
             envs = envs + "MATEST_JEST=" + sh_q(su.env["MATEST_JEST"]) + " MATEST_JEST_CONFIG=" + sh_q(su.env["MATEST_JEST_CONFIG"]) + " "
         }
@@ -168,7 +172,7 @@ func vitest_args(r) {
             v = substr(x, len(k) + 1, len(x))
             has_v = true
         }
-        takes := k == "-t" || k == "--testNamePattern" || k == "-c" || k == "--config" || k == "--maxWorkers" || k == "--testTimeout" || k == "--reporter" || k == "--outputFile" || k == "--pool" || k == "--environment" || k == "--root" || k == "--dir"
+        takes := k == "-t" || k == "--testNamePattern" || k == "-c" || k == "--config" || k == "--maxWorkers" || k == "--testTimeout" || k == "--reporter" || k == "--outputFile" || k == "--pool" || k == "--environment" || k == "--root" || k == "--dir" || k == "--coverage.reportsDirectory" || k == "--coverage.reporter"
         if takes && !has_v && i + 1 < len(r) {
             v = r[i + 1]
             i = i + 1
@@ -188,6 +192,16 @@ func vitest_args(r) {
             }
         } else if k == "--testTimeout" {
             o = append(o, "--timeout-ms")
+            o = append(o, v)
+        } else if k == "--coverage" || k == "--coverage.enabled" {
+            if v != "false" { o = append(o, "--coverage") } else { o = append(o, "--no-coverage") }
+        } else if k == "--coverage.reportOnFailure" {
+            if v != "false" { o = append(o, "--coverage-report-on-failure") }
+        } else if k == "--coverage.reportsDirectory" {
+            o = append(o, "--coverage-dir")
+            o = append(o, v)
+        } else if k == "--coverage.reporter" {
+            o = append(o, "--coverage-reporter")
             o = append(o, v)
         } else if k == "-u" || k == "--update" {
             o = append(o, "--update-snapshots")
@@ -225,6 +239,7 @@ func vitest_config(cfile) {
     e := make(map[string]string)
     e["MATEST_VITEST"] = env("PWD")
     e["MATEST_VITEST_CONFIG"] = cfile
+    if ji.collect_coverage { e["MATEST_COLLECT_COVERAGE"] = "1" }
     su := Suite{"vitest", "js", ji.files, []string{}, e, "", "", "", "", []string{}, ""}
     return Config{"0.1", []Suite{su}, ji.timeout_ms, ji.jobs}
 }
@@ -523,7 +538,9 @@ func cmd_run(a) {
     cov_doc := ""
     cov_fail := false
     if cov {
-        cov_doc, cov_fail = coverage_report(c, cov_dir, cov_run, flag_val(a, "--coverage-dir"), a)
+        failed_env := "0"
+        if !ok { failed_env = "1" }
+        cov_doc, cov_fail = coverage_report(c, cov_dir, cov_run, flag_val(a, "--coverage-dir"), a, failed_env)
     }
     r := Result{ok, "0.1", "matest", "r_" + substr(sha256(str(t0) + str(seed)), 0, 12), seed, ex, s, frs, tests}
     doc := fix(json(r))

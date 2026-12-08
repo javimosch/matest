@@ -569,6 +569,7 @@ function makeApi(file, cfg, ctxGlobal) {
   // ---- snapshots (jest-snapshot 29's State.match semantics) -----------------------------------------
   const snap = st.snap = makeSnapState(file);
   function snapMatch(actual, neg, inline, a, b, throws, fromPromise) {
+    if (st.vtSnap) return vtSnapMatch(actual, neg, inline, a, b, throws, fromPromise);
     st.assertions++;
     if (neg) throw new Fail('Snapshot matchers cannot be used with not.', '', '');
     let received = actual;
@@ -592,6 +593,27 @@ function makeApi(file, cfg, ctxGlobal) {
     if (!r.pass) {
       if (r.expected === undefined) throw new Fail(`New snapshot was not written. The update flag must be explicitly passed to write a new snapshot.\n\nThis is likely because this test is run in a continuous integration (CI) environment in which snapshots are not written by default.\n\nReceived:${r.actual.includes('\n') ? '\n' : ' '}${r.actual}`, '(no snapshot)', r.actual);
       throw new Fail(`Snapshot \`${r.key}\` mismatched (run with -u to update)\n- Snapshot\n+ Received\n\n${lineDiff(r.expected, r.actual)}`, r.expected, r.actual);
+    }
+  }
+  // vitest mode: @vitest/snapshot's SnapshotClient (vitest's own format, keys, update rules)
+  function vtSnapMatch(actual, neg, inline, a, b, throws, fromPromise) {
+    st.assertions++;
+    if (neg) throw new Fail('Snapshot matchers cannot be used with not.', '', '');
+    let received = actual;
+    if (throws) {
+      let err;
+      if (fromPromise) err = actual; else { try { actual(); } catch (e) { err = e; } }
+      if (err === undefined) throw new Fail('expected function to throw an error, but it didn\'t', 'a throw', 'no throw');
+      received = err;   // vitest snapshots the thrown value itself ([Error: msg]), jest its message
+    }
+    let props, hint, inl;
+    if (inline) { if (throws) inl = a; else if (typeof a === 'string') inl = a; else { props = a; inl = b; } }
+    else if (typeof a === 'string') hint = a; else { props = a; hint = b; }
+    if (inl) inl = st.vtSnap.strip(inl);   // as vitest's matchers: stripSnapshotIndentation first
+    try {
+      st.vtSnap.client.assert({ received, filepath: file, name: st.vtName, testId: st.vtName, message: hint, isInline: inline, properties: props, inlineSnapshot: inl, error: inline ? vtInlineError(file) : new Error('snapshot'), errorMessage: undefined, assertionName: throws ? (inline ? 'toThrowErrorMatchingInlineSnapshot' : 'toThrowErrorMatchingSnapshot') : inline ? 'toMatchInlineSnapshot' : 'toMatchSnapshot' });
+    } catch (e) {
+      throw new Fail(String(e.message) + (e.expected !== undefined ? `\n- Snapshot\n+ Received\n\n${lineDiff(e.expected, e.actual)}` : ''), String(e.expected), String(e.actual));
     }
   }
   function callSite() {
@@ -788,7 +810,7 @@ function makeApi(file, cfg, ctxGlobal) {
     getSeed() { return Number(process.env.MATEST_SEED || 0); },
     isEnvironmentTornDown() { return false; },
   };
-  return { G, st, root, anyOnly: () => anyOnly, fn, automock, jestBase, useFake, useReal };
+  return { G, st, root, anyOnly: () => anyOnly, fn, automock, jestBase, useFake, useReal, subsetEquals: (r, p) => subset(r, p) };
 }
 
 // ================================ module runtime (jest-runtime's role) ===========================
@@ -1186,8 +1208,8 @@ async function runTree(api, cfg, file, rel) {
       if (!k.test) { await runSuite(k, [...path, k.name], [...bef, ...k.beforeEach], [...k.afterEach, ...aft], isSel(k, inOnly), k.mode === 'skip'); continue; }
       if (k.mode === 'todo') { report(name, 'todo', 0); continue; }
       const jestName = [...path, k.name].filter(Boolean).join(' ');
-      if (k.mode === 'skip' || (only && !isSel(k, inOnly)) || !selected(name)) { if (st.snap) st.snap.markChecked(jestName); report(name, 'skipped', 0); continue; }
-      st.jestName = jestName;
+      if (k.mode === 'skip' || (only && !isSel(k, inOnly)) || !selected(name)) { if (st.vtSnap) st.vtSnap.client.skipTest(file, name); else if (st.snap) st.snap.markChecked(jestName); report(name, 'skipped', 0); continue; }
+      st.jestName = jestName; st.vtName = name;
       await hops(51);
       const t0 = Date.now();
       st.assertions = 0; st.expectN = null; st.hasAssertions = false; st.currentTestName = name;
@@ -1206,7 +1228,7 @@ async function runTree(api, cfg, file, rel) {
         } catch (e) { if (k.failing && !(e instanceof Fail && e.message === 'failing test passed')) err = null; else err = e; }
       }
       for (const h of aft) { try { await invoke(h.fn, h.fn.length > 0, tmo(h), 'an afterEach hook'); } catch (e) { if (!err) err = e; } }
-      if (err && st.snap) st.snap.markChecked(jestName);   // jest: a failed test's snapshots are not obsolete
+      if (err && st.snap && !st.vtSnap) st.snap.markChecked(jestName);   // jest: a failed test's snapshots are not obsolete
       report(name, err ? 'failed' : 'passed', Date.now() - t0, err);
     }
     for (const h of s.after) {
@@ -11134,10 +11156,30 @@ async function vitestInit() {
     if (/\.module\.(css|less|sass|scss|styl|stylus|pcss|postcss|sss)(?:$|\?)/.test(id) && !/[?&]inline\b/.test(id)) return { code: 'export default new Proxy(Object.create(null), { get(_, style) { return style; } })' };
     return { code: 'export default ""' };
   } };
-  const server = await L.vite.createServer({ root, configFile: L.file || false, logLevel: 'silent', mode: 'test', clearScreen: false, server: { middlewareMode: true, hmr: false, ws: false, watch: null }, appType: 'custom', optimizeDeps: { noDiscovery: true, include: [] }, plugins: [metaEnv, cssPre, cssPost, hoistMocksPlugin()] });
+  // preferred: vitest's own server (createVitest), so every transform is byte-identical to vitest's
+  let server = null, vctx = null;
+  if (!process.env.MATEST_VITEST_OWN_SERVER) {
+    try {
+      const vn = await import(pathToFileURL(L.req.resolve('vitest/node')).href);
+      vctx = await vn.createVitest('test', { config: L.file || false, root, watch: false, reporters: [], coverage: { enabled: false } }, { logLevel: 'silent' }, { stdout: process.stderr, stderr: process.stderr });
+      server = vctx.getRootProject().vite;
+    } catch (e) { process.stderr.write('matest: vitest createVitest failed, using its plugins on a plain vite server: ' + ((e && e.message) || e) + '\n'); vctx = null; }
+  }
+  if (!server) server = await L.vite.createServer({ root, configFile: L.file || false, logLevel: 'silent', mode: 'test', clearScreen: false, server: { middlewareMode: true, hmr: false, ws: false, watch: null }, appType: 'custom', optimizeDeps: { noDiscovery: true, include: [] }, plugins: [metaEnv, cssPre, cssPost, hoistMocksPlugin()] });
   const env = { BASE_URL: server.config.base || '/', MODE: 'test', DEV: true, PROD: false, SSR: true, ...L.vite.loadEnv('test', server.config.envDir || root, server.config.envPrefix || 'VITE_') };
   const t = L.test;
-  VT = { root, server, test: t, env, cfg: { testTimeout: t.testTimeout || 5000, hookTimeout: t.hookTimeout || 10000, clearMocks: !!t.clearMocks, resetMocks: !!t.mockReset, restoreMocks: !!t.restoreMocks, unstubGlobals: !!t.unstubGlobals, unstubEnvs: !!t.unstubEnvs } };
+  const vitestEntries = new Set();
+  for (const sp of ['vitest', 'vitest/index.js']) { try { vitestEntries.add(L.req.resolve(sp)); } catch {} }
+  try { const vd = dirname(L.req.resolve('vitest/package.json')); vitestEntries.add(join(vd, 'dist/index.js')); } catch {}
+  const vdir = dirname(L.req.resolve('vitest/package.json'));
+  const vreq = createRequire(join(vdir, 'package.json'));
+  let snapEntry = null, snapEnvEntry = null;
+  try { snapEntry = vreq.resolve('@vitest/snapshot'); snapEnvEntry = vreq.resolve('@vitest/snapshot/environment'); } catch {}
+  let traceMapping = null;
+  for (const base of [vreq, L.req]) { try { traceMapping = await import(pathToFileURL(base.resolve('@jridgewell/trace-mapping')).href); break; } catch {} }
+  if (!traceMapping) { try { traceMapping = await import(pathToFileURL(createRequire(L.req.resolve('vite/package.json')).resolve('@jridgewell/trace-mapping')).href); } catch {} }
+  if (traceMapping && !traceMapping.TraceMap && traceMapping.default) traceMapping = traceMapping.default;   // CommonJS build
+  VT = { root, server, vctx, vitestEntries, snapEntry, snapEnvEntry, traceMapping, test: t, env, cfg: { testTimeout: t.testTimeout || 5000, hookTimeout: t.hookTimeout || 10000, clearMocks: !!t.clearMocks, resetMocks: !!t.mockReset, restoreMocks: !!t.restoreMocks, unstubGlobals: !!t.unstubGlobals, unstubEnvs: !!t.unstubEnvs } };
   try { VT.envs = (await import(pathToFileURL(createRequire(L.req.resolve('vitest/package.json')).resolve('./dist/environments.js')).href)).builtinEnvironments; } catch { VT.envs = null; }
   VITEST_MODE = true;
 }
@@ -11158,9 +11200,33 @@ function vtIsExternal(id) {
   return !VT_INLINE_EXT.test(id);
 }
 const vtScripts = new Map();
+const VT_MAPS = new Map();   // file -> vite's source map of the code matest ran
+// @vitest/snapshot finds an inline snapshot's call site two frames below a "__INLINE_SNAPSHOT__" frame, in
+// original-source positions (vitest's runner source-maps stacks); matest builds that stack from the real one
+function vtInlineError(testFile) {
+  const raw = String(new Error('x').stack).split('\n');
+  const fr = raw.find((l) => l.includes(testFile + ':'));
+  const m = fr && fr.match(/:(\d+):(\d+)\)?\s*$/);
+  let line = m ? +m[1] : 1, col = m ? +m[2] : 1;
+  if (line === 1) col -= VT_PREFIX.length;
+  const map = VT_MAPS.get(testFile);
+  if (map && VT.traceMapping) {
+    try {
+      const tm = new VT.traceMapping.TraceMap(map);
+      const o = VT.traceMapping.originalPositionFor(tm, { line, column: col - 1 });
+      if (o && o.line != null) { line = o.line; col = o.column + 1; }
+    } catch {}
+  }
+  const e = new Error('snapshot');
+  e.stack = `Error: snapshot\n    at __INLINE_SNAPSHOT__ (${testFile}:1:1)\n    at matcher (${testFile}:1:1)\n    at ${testFile}:${line}:${col}`;
+  return e;
+}
+const VT_HOT = () => ({ data: {}, accept() {}, acceptExports() {}, dispose() {}, prune() {}, invalidate() {}, decline() {}, on() {}, off() {}, send() {} });
+const VT_CLIENT_STUB = Object.assign(Object.create(null), { createHotContext: VT_HOT, updateStyle() {}, removeStyle() {}, injectQuery: (u) => u, ErrorOverlay: class {} });
+const VT_PREFIX = '(async function (__vite_ssr_exports__, __vite_ssr_import_meta__, __vite_ssr_import__, __vite_ssr_dynamic_import__, __vite_ssr_exportAll__, __vite_ssr_exportName__) {"use strict";';
 async function runVitestFile(f, rel) {
   await covReset();
-  const F = { registry: new Map(), mocks: new Map(), mockCache: new Map(), pending: [], stack: [], resolveCache: new Map(), stubbedGlobals: new Map(), stubbedEnv: new Map() };
+  const F = { viteEnv: /^(jsdom|happy-dom)$/.test(vtEnvFor(f)) ? 'client' : 'ssr', registry: new Map(), mocks: new Map(), mockCache: new Map(), pending: [], stack: [], resolveCache: new Map(), stubbedGlobals: new Map(), stubbedEnv: new Map() };
   const globalsBefore = new Map(Object.getOwnPropertyNames(globalThis).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
   const envBefore = { ...process.env };
   const env = { ...VT.env };
@@ -11174,7 +11240,7 @@ async function runVitestFile(f, rel) {
     let id;
     if (Module.isBuiltin(url)) id = url.startsWith('node:') ? url : 'node:' + url;
     else {
-      const r = await server.pluginContainer.resolveId(url, importer, { ssr: true });
+      const r = VT.vctx ? await server.environments[F.viteEnv].pluginContainer.resolveId(url, importer) : await server.pluginContainer.resolveId(url, importer, { ssr: true });
       id = r ? (typeof r === 'string' ? r : r.id) : url.startsWith('/') && existsSync(join(VT.root, url)) ? join(VT.root, url) : url;
     }
     F.resolveCache.set(ck, id);
@@ -11246,8 +11312,13 @@ async function runVitestFile(f, rel) {
     if (url === 'vitest' || url === '@vitest/runner') return F.vitestModule;
     // vite's URL form of ids: /@id/ prefix, __x00__ for the \0 of virtual modules
     if (url.startsWith('/@id/')) url = url.slice(5).replace(/^__x00__/, '\0');
+    // vite's browser client (HMR) is never run in tests: stubbed, as vitest's module runner does
+    if (url === '/@vite/client' || url === '@vite/client') return VT_CLIENT_STUB;
+    url = url.replace(/([?&])import=?(?:&|$)/, '$1').replace(/[?&]$/, '');   // vite's removeImportQuery (client-env marker)
+    if (url === '/@vite/env' || url === '@vite/env') return Object.create(null);
     await flushMocks();
     const id = await vtResolve(url, importer);
+    if (VT.vitestEntries.has(id.replace(/\?.*$/, ''))) return F.vitestModule;   // `vitest` by its resolved path
     if (F.mocks.has(id)) return getMock(id, url);
     return loadActual(id);
   }
@@ -11259,11 +11330,12 @@ async function runVitestFile(f, rel) {
     const entry = { exports, evaluating: true };
     F.registry.set(id, entry);
     entry.promise = (async () => {
-      const r = await server.transformRequest(id, { ssr: true });
+      const r = VT.vctx ? await server.environments[F.viteEnv].transformRequest(id) : await server.transformRequest(id, { ssr: true });
       if (!r) throw new Error(`Failed to load url ${id}`);
       const file = id.startsWith('\0') ? id.slice(1) : id.replace(/\?.*$/, '');
+      if (r.map) VT_MAPS.set(file, r.map);
       let sc = vtScripts.get(r.code);
-      if (!sc) { sc = new vm.Script('(async function (__vite_ssr_exports__, __vite_ssr_import_meta__, __vite_ssr_import__, __vite_ssr_dynamic_import__, __vite_ssr_exportAll__, __vite_ssr_exportName__) {"use strict";' + r.code + '\n})', { filename: file, importModuleDynamically: vm.constants && vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER }); vtScripts.set(r.code, sc); }
+      if (!sc) { sc = new vm.Script(VT_PREFIX + r.code + '\n})', { filename: file, importModuleDynamically: vm.constants && vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER }); vtScripts.set(r.code, sc); }
       const fn = sc.runInThisContext();
       const meta = { url: pathToFileURL(file).href, filename: file, dirname: dirname(file), env, resolve: (s) => pathToFileURL(resolve(dirname(file), s)).href, glob: () => ({}) };
       const imp = (u) => ssrImport(u, id);
@@ -11312,6 +11384,26 @@ async function runVitestFile(f, rel) {
   const cfg = { ...VT.cfg };
   const origClear = jb.clearAllMocks;
   api.beforeEachTest = () => { if (cfg.unstubGlobals) vi.unstubAllGlobals(); if (cfg.unstubEnvs) vi.unstubAllEnvs(); };
+  // coverage, as @vitest/coverage-v8's worker: precise coverage started per file, taken at its end
+  let covSession = null;
+  if (process.env.MATEST_COVERAGE_DIR) {
+    const insp = await import('node:inspector/promises');
+    covSession = new insp.Session(); covSession.connect();
+    await covSession.post('Profiler.enable');
+    await covSession.post('Profiler.startPreciseCoverage', { callCount: true, detailed: true });
+  }
+  try {
+    const snapMod = await import(pathToFileURL(VT.snapEntry).href);
+    const envMod = await import(pathToFileURL(VT.snapEnvEntry).href);
+    const update = process.env.MATEST_SNAPSHOT_UPDATE === 'all' ? 'all' : (process.env.MATEST_CI !== undefined ? process.env.MATEST_CI === '1' : isCI()) ? 'none' : 'new';
+    const client = new snapMod.SnapshotClient({ isEqual: (r, p) => api.subsetEquals(r, p) });
+    const senv = new envMod.NodeSnapshotEnvironment();
+    senv.getHeader = () => '// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html';   // vitest's own environment's header
+    await client.setup(f, { updateSnapshot: update, snapshotEnvironment: senv, snapshotFormat: VT.test.snapshotFormat || {}, expand: !!VT.test.expandSnapshotDiff });
+    api.st.vtSnap = { client, strip: snapMod.stripSnapshotIndentation };
+    // expect.addSnapshotSerializer goes to @vitest/snapshot's serializer list, as in vitest
+    api.G.expect.addSnapshotSerializer = (pl) => snapMod.addSerializer(pl);
+  } catch (e) { process.stderr.write('matest: vitest snapshots unavailable: ' + ((e && e.message) || e) + '\n'); }
   let loadErr = null;
   let envTeardown = null;
   const envName = vtEnvFor(f);
@@ -11340,8 +11432,70 @@ async function runVitestFile(f, rel) {
     return;
   }
   await runTree(api, cfg, f, rel || relative(process.cwd(), f));
+  if (api.st.vtSnap) {
+    try { const r = await api.st.vtSnap.client.finish(f); if (r.added || r.updated || r.unmatched || r.unchecked || r.matched || r.fileDeleted) { const upd = process.env.MATEST_SNAPSHOT_UPDATE === 'all'; out({ event: 'snapshot', file: relative(process.cwd(), f), added: r.added, updated: r.updated, matched: r.matched, unmatched: r.unmatched, removed: upd ? r.unchecked : 0, obsolete: upd ? 0 : r.unchecked }); } }
+    catch (e) { out({ event: 'suite_error', status: 'errored', message: 'saving snapshots failed: ' + String((e && e.message) || e) }); }
+  }
+  if (covSession) await vtTakeCoverage(covSession, F, f);
   await restore();
   out({ event: 'summary', passed: 0, failed: 0 });
+}
+async function vtTakeCoverage(sess, F, testFile) {
+  const { result } = await sess.post('Profiler.takePreciseCoverage');
+  await sess.post('Profiler.stopPreciseCoverage'); await sess.post('Profiler.disable'); sess.disconnect();
+  const inline = new Set([...F.registry.keys()].map((k) => k.replace(/\?.*$/, '')));
+  const keep = [];
+  for (const e of result) {
+    const p = e.url.startsWith('file://') ? decodeURIComponent(e.url.slice(7)) : e.url;
+    if (!p.startsWith('/') || p.includes('/node_modules/') || !inline.has(p)) continue;
+    keep.push({ ...e, url: 'file://' + p, startOffset: VT_PREFIX.length });   // vitest builds file:// urls without encoding
+  }
+  const f = join(process.env.MATEST_COVERAGE_DIR, 'cov-w' + (process.env.MATEST_WORKER_ID || '1') + '.json');
+  let prev = { run: '', procs: [] };
+  try { prev = JSON.parse(readFileSync(f, 'utf8')); } catch {}
+  const run = process.env.MATEST_COV_RUN || '';
+  const procs = prev.run === run ? prev.procs : [];
+  procs.push({ result: keep, environment: F.viteEnv, testFile });
+  const { writeFileSync, mkdirSync } = await import('node:fs');
+  mkdirSync(process.env.MATEST_COVERAGE_DIR, { recursive: true });
+  writeFileSync(f, JSON.stringify({ run, mode: 'vitest', procs }));
+}
+// the report: vitest's own coverage provider (createVitest + initCoverageProvider), fed the per-file coverage
+async function vitestCoverageReport() {
+  const root = resolve(process.env.MATEST_VITEST);
+  const L = await vitestLoad(root);
+  const vn = await import(pathToFileURL(L.req.resolve('vitest/node')).href);
+  const cov = { enabled: true };
+  if (process.env.MATEST_COVERAGE_OUT) cov.reportsDirectory = resolve(process.env.MATEST_COVERAGE_OUT);
+  if (process.env.MATEST_COVERAGE_REPORTERS) cov.reporter = process.env.MATEST_COVERAGE_REPORTERS.split(',');
+  if (process.env.MATEST_COVERAGE_REPORT_ON_FAILURE) cov.reportOnFailure = true;
+  const ctx = await vn.createVitest('test', { config: L.file || false, root, watch: false, reporters: [], coverage: cov }, { logLevel: 'silent' }, { stdout: process.stderr, stderr: process.stderr });
+  await ctx.initCoverageProvider();
+  const provider = ctx.coverageProvider;
+  if (!provider) throw new Error('no vitest coverage provider (install @vitest/coverage-v8)');
+  await provider.clean(provider.options.clean);
+  // vitest's reportOnFailure (default false): no coverage report when tests failed
+  if (process.env.MATEST_TESTS_FAILED === '1' && !provider.options.reportOnFailure) {
+    process.stderr.write('matest: tests failed, so no coverage report (vitest coverage.reportOnFailure is false)\n');
+    process.stdout.write(JSON.stringify({ provider: 'vitest-v8', skipped: 'tests failed and coverage.reportOnFailure is false', thresholds_ok: true, threshold_failures: [] }) + '\n');
+    try { await ctx.close(); } catch {}
+    return;
+  }
+  const dir = process.env.MATEST_COVERAGE_DIR, run = process.env.MATEST_COV_RUN || '';
+  for (const n of readdirSync(dir)) {
+    if (!/^cov-w\d+\.json$/.test(n)) continue;
+    let d; try { d = JSON.parse(readFileSync(join(dir, n), 'utf8')); } catch { continue; }
+    if (d.run !== run || d.mode !== 'vitest') continue;
+    for (const w of d.procs) await provider.onAfterSuiteRun({ coverage: { result: w.result }, environment: w.environment, projectName: '', testFiles: [w.testFile] });
+  }
+  const before = process.exitCode;
+  const map = await provider.generateCoverage({ allTestsRun: true });
+  await provider.reportCoverage(map, { allTestsRun: true });
+  const failed = process.exitCode !== before && process.exitCode;
+  process.exitCode = before;
+  const s = map.getCoverageSummary ? map.getCoverageSummary().data : null;
+  process.stdout.write(JSON.stringify({ provider: 'vitest-v8', files: map.files().length, total: s ? { lines: s.lines.pct, statements: s.statements.pct, branches: s.branches.pct, functions: s.functions.pct } : null, thresholds_ok: !failed, threshold_failures: failed ? ['see vitest output above'] : [], reports_directory: relative(process.cwd(), provider.options.reportsDirectory) }) + '\n');
+  try { await ctx.close(); } catch {}
 }
 
 // ================================ entry points ====================================================
@@ -11350,10 +11504,11 @@ if (mode === '--vitest-config') {
   try {
     const root = process.cwd();
     const L = await vitestLoad(root);
-    process.stdout.write(JSON.stringify({ ok: true, from: L.file ? relative(root, L.file) : '', files: vitestDiscover(root, L.test, L.defaults), jobs: 0, timeout_ms: L.test.testTimeout || 5000, collect_coverage: false, unsupported: [L.test.environment && L.test.environment !== 'node' ? 'environment=' + L.test.environment : null, L.test.browser && L.test.browser.enabled ? 'browser mode' : null].filter(Boolean) }) + '\n');
+    process.stdout.write(JSON.stringify({ ok: true, from: L.file ? relative(root, L.file) : '', files: vitestDiscover(root, L.test, L.defaults), jobs: 0, timeout_ms: L.test.testTimeout || 5000, collect_coverage: !!(L.test.coverage && L.test.coverage.enabled), unsupported: [L.test.environment && L.test.environment !== 'node' ? 'environment=' + L.test.environment : null, L.test.browser && L.test.browser.enabled ? 'browser mode' : null].filter(Boolean) }) + '\n');
   } catch (e) { process.stdout.write(JSON.stringify({ ok: false, error: 'vitest config failed to load: ' + String((e && e.message) || e) }) + '\n'); }
   process.exit(0);
 }
+if (process.env.MATEST_VITEST && mode === '--coverage-report') { await vitestCoverageReport(); process.exit(0); }
 if (process.env.MATEST_VITEST) {
   await vitestInit();
   const files = mode === '--batch' ? (process.env.MATEST_FILES || '').split('\n').filter(Boolean) : [mode];

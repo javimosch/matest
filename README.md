@@ -26,6 +26,16 @@ matcher, asymmetric matchers, `expect.extend` and `expect.assertions`; `.only`, 
 callbacks; config keys `roots`, `testMatch`, `setupFilesAfterEnv`, `moduleNameMapper`, `clearMocks`,
 `restoreMocks`, `maxWorkers`, `testTimeout` and more.
 
+**Time on that codebase** (one worker, as its jest config sets; one run each on a busy laptop, so rough):
+
+| Files | Tests | jest 29.7 | `matest jest` |
+|---|---|---|---|
+| its pre-push subset, 10 files | 512 | 15.8 s | 6.5 s |
+| one slow route-test file | 30 | 31.7 s | 31.4 s |
+
+matest saves jest's per-file startup and reuses compiled modules across files; a file whose time goes into
+the tests themselves runs no faster. Every file there also waits 1 s in a shared `afterAll`, under both runners.
+
 **Not yet:** coverage (`--coverage` and thresholds), snapshots, jsdom, `projects`, and transforms other than
 node's own TypeScript type stripping. A project that relies on one of those keeps jest for it.
 

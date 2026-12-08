@@ -19,6 +19,11 @@ print('%s: %d files identical to jest --coverageProvider=%s' % (p, len(a) - 1, p
 PY
   if diff expected-lcov-$P.info .matest/coverage-$P/lcov.info >/dev/null; then echo "$P: lcov.info byte-identical"; else echo "FAIL $P lcov.info differs"; diff expected-lcov-$P.info .matest/coverage-$P/lcov.info | head; exit 1; fi
   [ -s .matest/coverage-$P/lcov-report/index.html ] || { echo "FAIL $P: no html report"; exit 1; }
+  # paths, and the babel hash (it covers the absolute path), normalized so any checkout location works
+  sed -E "s#$PWD#@ROOT@#g; s/\"hash\":\"[0-9a-f]+\"/\"hash\":\"H\"/g" .matest/coverage-$P/coverage-final.json > .matest/cf.json
+  cmp -s expected-coverage-final-$P.json .matest/cf.json && echo "$P: coverage-final.json byte-identical (paths normalized)" || { echo "FAIL $P coverage-final.json differs"; exit 1; }
+  sed -E "s#$PWD#@ROOT@#g; s/(generated|timestamp)=\"[0-9]+\"/\1=\"T\"/" .matest/coverage-$P/clover.xml > .matest/cl.xml
+  cmp -s expected-clover-$P.xml .matest/cl.xml && echo "$P: clover.xml identical (paths and timestamps normalized)" || { echo "FAIL $P clover.xml differs"; exit 1; }
   grep -o 'Jest: .*' .matest/c.err | sort > .matest/th.txt
   if diff expected-coverage-thresholds-$P.txt .matest/th.txt >/dev/null; then echo "$P: $(wc -l < .matest/th.txt | tr -d ' ') threshold messages identical"; else echo "FAIL $P threshold messages differ"; diff expected-coverage-thresholds-$P.txt .matest/th.txt; exit 1; fi
 done

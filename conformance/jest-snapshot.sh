@@ -7,7 +7,7 @@ set -u
 M=$(readlink -f "$1"); HERE=$(cd "$(dirname "$0")" && pwd)
 cd "$HERE/jest-snap"; mkdir -p .matest
 rm -rf .matest/snapwork; mkdir -p .matest/snapwork/__tests__
-cp package.json .matest/snapwork/ && cp __tests__/values.test.js __tests__/inline.test.js .matest/snapwork/__tests__/
+cp package.json money-serializer.js .matest/snapwork/ && cp __tests__/values.test.js __tests__/inline.test.js __tests__/serializers.test.js .matest/snapwork/__tests__/
 cd .matest/snapwork
 fail() { echo "FAIL $1"; exit 1; }
 MATEST_SCRATCH=../ "$M" jest --ci > ci.json 2>/dev/null; [ $? = 90 ] || fail "--ci with no snapshots must fail (exit 90)"
@@ -16,6 +16,8 @@ echo "ok   --ci refuses to write new snapshots"
 MATEST_SCRATCH=../ "$M" jest --ci=false > w.json 2>/dev/null || fail "first run must write and pass"
 cmp -s __tests__/__snapshots__/values.test.js.snap ../../expected-values.test.js.snap || fail ".snap differs from jest's"
 echo "ok   .snap byte-identical to jest 29.7's"
+cmp -s __tests__/__snapshots__/serializers.test.js.snap ../../expected-serializers.test.js.snap || fail "custom serializer .snap differs from jest's"
+echo "ok   snapshotSerializers + expect.addSnapshotSerializer byte-identical to jest's"
 cmp -s __tests__/inline.test.js ../../expected-inline.test.js || fail "inline snapshots differ from the expected file"
 echo "ok   inline snapshots written as expected"
 MATEST_SCRATCH=../ "$M" jest --ci > r.json 2>/dev/null || fail "rerun under --ci must pass"

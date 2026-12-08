@@ -72,7 +72,8 @@ async function loadJestConfig(root) {
     coverageDirectory: abs(raw.coverageDirectory || 'coverage'),
     coverageProvider: raw.coverageProvider || 'babel',
     coverageReporters: raw.coverageReporters || null,
-    unsupported: ['projects', 'preset', 'globalSetup', 'globalTeardown', 'snapshotSerializers', 'testRunner'].filter((k) => raw[k] && raw[k].length !== 0),
+    snapshotSerializers: (raw.snapshotSerializers || []).map(rd),
+    unsupported: ['projects', 'preset', 'globalSetup', 'globalTeardown', 'testRunner'].filter((k) => raw[k] && raw[k].length !== 0),
   };
   if (c.testEnvironment !== 'node' && !/jest-environment-node/.test(c.testEnvironment)) c.unsupported.push('testEnvironment=' + c.testEnvironment);
   return c;
@@ -165,7 +166,7 @@ function makeClock(ctxDate) {
 // escapeRegex, printFunctionName:false, indent 2), extra line breaks around multi-line values, keys
 // "<test name> <n>", files __snapshots__/<test file>.snap with keys in natural order.
 const SNAP_HEADER = '// Jest Snapshot v1, https://goo.gl/fbAQLP';
-const snapSerialize = (v) => PF.format(v, { escapeRegex: true, indent: 2, plugins: PF.plugins, printFunctionName: false, escapeString: false, printBasicPrototype: false }).replace(/\r\n|\r/g, '\n');
+const snapSerialize = (v, plugins) => PF.format(v, { escapeRegex: true, indent: 2, plugins: plugins || PF.plugins, printFunctionName: false, escapeString: false, printBasicPrototype: false }).replace(/\r\n|\r/g, '\n');
 const extraBreaks = (s) => (s.includes('\n') ? `\n${s}\n` : s);
 const noExtraBreaks = (s) => (s.length > 2 && s.startsWith('\n') && s.endsWith('\n') ? s.slice(1, -1) : s);
 const btick = (s) => '`' + s.replace(/`|\\|\$\{/g, '\\$&') + '`';
@@ -209,14 +210,14 @@ function makeSnapState(testFile) {
   const unchecked = new Set(Object.keys(data));
   const counters = new Map();
   const inlines = [];
-  const S = { path, update, added: 0, updated: 0, matched: 0, unmatched: 0, removed: 0, dirty: false };
+  const S = { plugins: PF.plugins.slice(), path, update, added: 0, updated: 0, matched: 0, unmatched: 0, removed: 0, dirty: false };
   const next = (name) => { const c = (counters.get(name) || 0) + 1; counters.set(name, c); return c; };
   S.fail = (name) => { const c = next(name); unchecked.delete(name + ' ' + c); };
   S.markChecked = (name) => { for (const k of [...unchecked]) if (k.replace(/ \d+$/, '') === name) unchecked.delete(k); };
   S.match = (name, received, isInline, inlineSnap, site) => {
     const count = next(name), key = name + ' ' + count;
     if (!(isInline && data[key] !== undefined)) unchecked.delete(key);
-    const rec = extraBreaks(snapSerialize(received));
+    const rec = extraBreaks(snapSerialize(received, S.plugins));
     const expected = isInline ? (inlineSnap === undefined ? undefined : stripAddedIndentation(inlineSnap)) : data[key];
     const pass = expected === rec || (isInline && expected !== undefined && noExtraBreaks(expected) === noExtraBreaks(rec));
     const has = expected !== undefined;
@@ -586,7 +587,7 @@ function makeApi(file, cfg, ctxGlobal) {
   expect.extend = (ms) => { Object.assign(st.matchers, ms); for (const [name, fn] of Object.entries(ms)) { const mkAsym = (inv) => (...a) => asym((inv ? 'not.' : '') + name, a, (o) => { const r = fn.call(matcherCtx(false), o, ...a); return !!(r && r.pass); }, inv, `${inv ? 'not.' : ''}${name}<${a.map(String).join(', ')}>`); expect[name] = mkAsym(false); expect.not[name] = mkAsym(true); } };
   expect.getState = () => ({ assertionCalls: st.assertions, currentTestName: st.jestName, testPath: file, expectedAssertionsNumber: st.expectN });
   expect.setState = () => {};
-  expect.addSnapshotSerializer = () => {};
+  expect.addSnapshotSerializer = (plugin) => { st.snap.plugins.unshift(plugin); };   // last added is tried first, as jest
   G.expect = expect;
 
   // ---- mock functions ---------------------------------------------------------------------------
@@ -975,7 +976,7 @@ function makeRuntime(cfg, ctx, api, testFile) {
     fnc.call(mod.exports, mod, mod.exports, mod.require, dirname(path), path, jestFor(path));
     mod.loaded = true;
   }
-  return { loadModule, runMain, jestFor };
+  return { loadModule, runMain, jestFor, requireFrom: (from, name) => requireModuleOrMock(from, name) };
 }
 
 // ================================ the per-file environment ======================================
@@ -1129,6 +1130,8 @@ async function runFileInContext(f, rel) {
   try {
     if (JEST && JEST.fakeTimers && (JEST.fakeTimers.enableGlobally || JEST.fakeTimers.legacyFakeTimers)) api.useFake(JEST.fakeTimers);
     if (JEST) for (const s of [...JEST.setupFiles, ...JEST.setupFilesAfterEnv]) rt.loadModule(s, f);
+    // config snapshotSerializers, loaded in the test file's own module registry like jest (first listed wins)
+    if (JEST) for (const s of JEST.snapshotSerializers.slice().reverse()) { const m = rt.requireFrom(join(JEST.rootDir, 'x.js'), s); api.st.snap.plugins.unshift(m && m.default && m.default.test ? m.default : m); }
     rt.runMain(f);
   } catch (e) {
     out({ event: 'suite_error', status: 'errored', message: 'Test suite failed to run: ' + String((e && e.stack) || e).slice(0, 1500) });
@@ -10160,7 +10163,8 @@ function istParse(code) {
 // plan(code, varName) -> { inserts, meta: { sLines, fCount, bLens, bLines }, ignoredFile }
 function istPlan(code, varName) {
   const { ast, comments } = istParse(code);
-  const meta = { sLines: [], fCount: 0, bLens: [], bLines: [], fNames: [], fLines: [] };
+  const meta = { sLines: [], fCount: 0, bLens: [], bLines: [], fNames: [], fLines: [], sMap: [], fMap: [], bMap: [] };
+  const cl = (loc) => ({ start: { line: loc && loc.start.line, column: loc && loc.start.column }, end: { line: loc && loc.end.line, column: loc && loc.end.column } });
   if (comments.some((c) => IST_FILE.test(c.value))) return { inserts: [], meta, ignoredFile: true };
   const ins = [];   // { pos, text, kind: 'open'|'close', span, prio }
   const add = (pos, text, kind, span, prio) => ins.push({ pos, text, kind, span, prio });
@@ -10177,9 +10181,9 @@ function istPlan(code, varName) {
     for (const c of found.reverse()) { const g = c.value.trim().match(IST_HINT); if (g) hint = g[1]; }
     return hint;
   }
-  const newBranch = (loc) => { meta.bLens.push(0); meta.bLines.push(loc ? loc.start.line : undefined); return meta.bLens.length - 1; };
-  const addPath = (b) => meta.bLens[b]++;
-  const newStmt = (loc) => { meta.sLines.push(loc ? loc.start.line : undefined); return meta.sLines.length - 1; };
+  const newBranch = (loc, type) => { meta.bLens.push(0); meta.bLines.push(loc ? loc.start.line : undefined); meta.bMap.push({ loc: cl(loc), type, locations: [], line: loc && loc.start.line }); return meta.bLens.length - 1; };
+  const addPath = (b, loc) => { meta.bLens[b]++; meta.bMap[b].locations.push(cl(loc)); };
+  const newStmt = (loc) => { meta.sLines.push(loc ? loc.start.line : undefined); meta.sMap.push(cl(loc)); return meta.sLines.length - 1; };
   const wrapExpr = (node, inc, prio) => { add(node.start, '(' + inc + ', ', 'open', node.end - node.start, prio); add(node.end, ')', 'close', node.end - node.start, prio); };
   const BODY_PARENTS = { IfStatement: ['consequent', 'alternate'], ForStatement: ['body'], ForInStatement: ['body'], ForOfStatement: ['body'], WhileStatement: ['body'], DoWhileStatement: ['body'], WithStatement: ['body'] };
   // where a statement-level insertion for `node` goes (babel's insertBefore delegates through labels)
@@ -10226,6 +10230,8 @@ function istPlan(code, varName) {
     const named = (fnNode.type === 'FunctionDeclaration' || fnNode.type === 'FunctionExpression') && fnNode.id && holder === fnNode;
     meta.fNames.push(named ? fnNode.id.name : '(anonymous_' + i + ')');
     meta.fLines.push(named ? fnNode.id.loc.start.line : holder.loc.start.line);
+    const decl = named ? cl(fnNode.id.loc) : { start: { line: holder.loc.start.line, column: holder.loc.start.column }, end: { line: holder.loc.start.line, column: holder.loc.start.column + 1 } };
+    meta.fMap.push({ name: meta.fNames[i], decl, loc: cl(fnNode.body.loc), line: fnNode.body.loc.start.line });
     const inc = C('f', i);
     const body = fnNode.body;
     if (body.type === 'BlockStatement') { const { pos, pre } = bodyInsertPos(body); add(pos, pre + inc + ';', 'open', (holder.end - holder.start) + 1, 1); }
@@ -10267,15 +10273,15 @@ function istPlan(code, varName) {
         case 'ArrowFunctionExpression': functionCounter(n, n); break;
         case 'FunctionDeclaration': case 'FunctionExpression': functionCounter(n, n); break;
         case 'ObjectMethod': case 'ClassMethod': functionCounter(n.value, n); break;
-        case 'AssignmentPattern': { const b = newBranch(n.loc); addPath(b); wrapExpr(n.right, C('b', b, meta.bLens[b] - 1), 3); break; }
+        case 'AssignmentPattern': { const b = newBranch(n.loc, 'default-arg'); addPath(b, n.right.loc); wrapExpr(n.right, C('b', b, meta.bLens[b] - 1), 3); break; }
         case 'ClassProperty': case 'ClassPrivateProperty': exprStatementCounter(n.value, n); break;
         case 'VariableDeclarator': exprStatementCounter(n.init, n); break;
         case 'ExpressionStatement': case 'BreakStatement': case 'ContinueStatement': case 'DebuggerStatement': case 'ReturnStatement': case 'ThrowStatement': case 'TryStatement': case 'LabeledStatement':
         case 'ForStatement': case 'ForInStatement': case 'ForOfStatement': case 'WhileStatement': case 'DoWhileStatement': case 'WithStatement':
           statementCounter(n); break;
-        case 'SwitchStatement': { n.__b = newBranch(n.loc); statementCounter(n); break; }
+        case 'SwitchStatement': { n.__b = newBranch(n.loc, 'switch'); statementCounter(n); break; }
         case 'SwitchCase': {
-          const b = parent.__b; addPath(b);
+          const b = parent.__b; addPath(b, n.loc);
           let p = n.test ? n.test.end : n.start + 'default'.length;
           const m = /^(\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)*:/.exec(code.slice(p));
           p += m ? m[0].length : 0;
@@ -10285,11 +10291,11 @@ function istPlan(code, varName) {
         case 'IfStatement': {
           statementCounter(n);
           const hint = hintFor(n);
-          const b = newBranch(n.loc);
-          if (hint === 'if') skipAll.add(n.consequent); else { addPath(b); insertCounterInBlockStart(n.consequent, C('b', b, meta.bLens[b] - 1), 1); }
+          const b = newBranch(n.loc, 'if');
+          if (hint === 'if') skipAll.add(n.consequent); else { addPath(b, n.loc); insertCounterInBlockStart(n.consequent, C('b', b, meta.bLens[b] - 1), 1); }
           if (hint === 'else') { if (n.alternate) skipAll.add(n.alternate); }
           else {
-            addPath(b);
+            addPath(b, n.alternate ? n.alternate.loc : undefined);
             const inc = C('b', b, meta.bLens[b] - 1);
             if (n.alternate) insertCounterInBlockStart(n.alternate, inc, 1);
             else add(n.consequent.end, ' else {' + inc + ';}', 'close', n.end - n.start + 0.25, 9);
@@ -10297,16 +10303,16 @@ function istPlan(code, varName) {
           break;
         }
         case 'ConditionalExpression': {
-          const b = newBranch(n.loc);
-          if (hintFor(n.consequent) !== 'next') { addPath(b); wrapExpr(n.consequent, C('b', b, meta.bLens[b] - 1), 3); }
-          if (hintFor(n.alternate) !== 'next') { addPath(b); wrapExpr(n.alternate, C('b', b, meta.bLens[b] - 1), 3); }
+          const b = newBranch(n.loc, 'cond-expr');
+          if (hintFor(n.consequent) !== 'next') { addPath(b, n.consequent.loc); wrapExpr(n.consequent, C('b', b, meta.bLens[b] - 1), 3); }
+          if (hintFor(n.alternate) !== 'next') { addPath(b, n.alternate.loc); wrapExpr(n.alternate, C('b', b, meta.bLens[b] - 1), 3); }
           break;
         }
         case 'LogicalExpression': {
           if (parent && parent.type === 'LogicalExpression') break;
           const acc = []; leaves(n, acc);
-          const b = newBranch(n.loc);
-          for (const leaf of acc) { if (hintFor(leaf) === 'next') continue; addPath(b); wrapExpr(leaf, C('b', b, meta.bLens[b] - 1), 3); }
+          const b = newBranch(n.loc, 'binary-expr');
+          for (const leaf of acc) { if (hintFor(leaf) === 'next') continue; addPath(b, leaf.loc); wrapExpr(leaf, C('b', b, meta.bLens[b] - 1), 3); }
           break;
         }
       }
@@ -10479,6 +10485,7 @@ function sliceRange(lines, startCol, endCol) {
   return lines.slice(start, end);
 }
 function toIstanbul(code, wrap, functions, empty) {
+  code = code ? code.trimEnd() : '';   // v8-to-istanbul's CovSource trims the end (eof, trailing blank lines)
   const lines = [];
   let off = 0;
   for (const [i, s] of code.split(/(?<=\r?\n)/u).entries()) {
@@ -10499,23 +10506,53 @@ function toIstanbul(code, wrap, functions, empty) {
     if (m) { L.ignore = true; all = m[1] === 'start'; ic = 0; }
   }
   const br = [], fnc = [], brLines = [], fnMeta = [], brMeta = [];
-  if (empty) { for (const L of lines) L.count = 0; br.push(0); fnc.push(0); brMeta.push({ line: 1, count: 0 }); fnMeta.push({ line: 1, name: '(empty-report)', count: 0 }); }
+  if (empty) {
+    for (const L of lines) L.count = 0;
+    const last = lines[lines.length - 1] || { line: 1, start: 0 };
+    const loc = { start: { line: 1, column: 0 }, end: { line: last.line, column: Math.min(code.length, Buffer.byteLength(code)) - last.start } };
+    br.push(0); fnc.push(0); brMeta.push({ line: 1, count: 0, loc }); fnMeta.push({ line: 1, name: '(empty-report)', count: 0, loc });
+  }
   else for (const fn of functions) fn.ranges.forEach((r, i) => {
-    const s = Math.max(0, r.startOffset - wrap), e = Math.max(0, r.endOffset - wrap);
+    const s = Math.max(0, r.startOffset - wrap), e = Math.min(code.length, Math.max(0, r.endOffset - wrap));   // v8-to-istanbul clamps to eof
     const hit = sliceRange(lines, s, e);
     if (!hit.length) return;
-    if (fn.isBlockCoverage) { br.push(r.count); brMeta.push({ line: hit[0].line, count: r.count }); if (r.count === 0) brLines.push(hit[0].line); if (fn.functionName && i === 0) { fnc.push(r.count); fnMeta.push({ line: hit[0].line, name: fn.functionName, count: r.count }); } }
-    else if (fn.functionName) { fnc.push(r.count); fnMeta.push({ line: hit[0].line, name: fn.functionName, count: r.count }); }
+    const last = hit[hit.length - 1];
+    const loc = { start: { line: hit[0].line, column: s - hit[0].start }, end: { line: last.line, column: e - last.start } };
+    const ign = lines[hit[0].line - 1] === undefined ? true : lines[hit[0].line - 1].ignore;
+    const c = ign ? 1 : r.count;
+    if (fn.isBlockCoverage) { br.push(c); brMeta.push({ line: hit[0].line, count: c, loc }); if (c === 0) brLines.push(hit[0].line); if (fn.functionName && i === 0) { fnc.push(c); fnMeta.push({ line: hit[0].line, name: fn.functionName, count: c, loc }); } }
+    else if (fn.functionName) { fnc.push(c); fnMeta.push({ line: hit[0].line, name: fn.functionName, count: c, loc }); }
     for (const L of hit) if (s <= L.start && e >= L.end && !L.ignore) L.count = r.count;
   });
   const st = lines.map((L) => (L.ignore ? 1 : L.count));
   const unc = lines.filter((L, i) => st[i] === 0).map((L) => L.line);
   // like istanbul's text reporter: with no uncovered line, show the lines of uncovered branches
   const lcov = { fns: fnMeta, lines: lines.map((L, i) => [L.line, st[i]]), brs: brMeta.map((b, k) => ({ line: b.line, key: k, i: 0, count: b.count })) };
-  return { statements: st, branches: br, functions: fnc, lcov, uncovered: unc.length ? unc : [...new Set(brLines)].sort((a, b) => a - b) };
+  // v8-to-istanbul 9's toIstanbul() data, key order included
+  const fc = { path: null, all: !!empty && lines.length > 0, statementMap: {}, s: {}, branchMap: {}, b: {}, fnMap: {}, f: {} };
+  lines.forEach((L, i) => { fc.statementMap[i] = { start: { line: L.line, column: 0 }, end: { line: L.line, column: L.end - L.start } }; fc.s[i] = st[i]; });
+  brMeta.forEach((b, k) => { const loc = b.loc || { start: { line: 1, column: 0 }, end: { line: lines.length ? lines[lines.length - 1].line : 1, column: lines.length ? lines[lines.length - 1].end - lines[lines.length - 1].start : 0 } }; fc.branchMap[k] = { type: 'branch', line: b.line, loc, locations: [Object.assign({}, loc)] }; fc.b[k] = [b.count]; });
+  fnMeta.forEach((f, k) => { const loc = f.loc || { start: { line: 1, column: 0 }, end: { line: lines.length ? lines[lines.length - 1].line : 1, column: lines.length ? lines[lines.length - 1].end - lines[lines.length - 1].start : 0 } }; fc.fnMap[k] = { name: f.name, decl: loc, loc, line: f.line }; fc.f[k] = f.count; });
+  return { fc, statements: st, branches: br, functions: fnc, lcov, uncovered: unc.length ? unc : [...new Set(brLines)].sort((a, b) => a - b) };
 }
 // istanbul FileCoverage totals: lines = statements grouped by start line (max count per line)
-function istSummary(meta, x) {
+const IST_SCHEMA = createHash('sha1').update('istanbul-lib-instrument@4').digest('hex');
+function istFileCoverage(path, meta, x) {
+  // istanbul-lib-instrument's FileCoverage data: zero-path branches dropped (freeze), hash over the zero counts
+  const d = { path, statementMap: {}, fnMap: {}, branchMap: {}, s: {}, f: {}, b: {} };
+  (meta.sMap || []).forEach((l, i) => { d.statementMap[i] = l; d.s[i] = 0; });
+  (meta.fMap || []).forEach((m, i) => { d.fnMap[i] = m; d.f[i] = 0; });
+  (meta.bMap || []).forEach((m, i) => { if (m.locations.length) { d.branchMap[i] = m; d.b[i] = m.locations.map(() => 0); } });
+  d.inputSourceMap = null;   // jest's ScriptTransformer hands babel-plugin-istanbul inputSourceMap: null
+  d._coverageSchema = IST_SCHEMA;
+  const hash = createHash('sha1').update(JSON.stringify(d)).digest('hex');
+  Object.keys(d.s).forEach((k) => { d.s[k] = x.s[k]; });
+  Object.keys(d.f).forEach((k) => { d.f[k] = x.f[k]; });
+  Object.keys(d.b).forEach((k) => { d.b[k] = x.b[k].slice(); });
+  d.hash = hash;
+  return d;
+}
+function istSummary(meta, x, path) {
   const byLine = new Map();
   meta.sLines.forEach((l, i) => { const v = x.s[i]; if (!byLine.has(l) || byLine.get(l) < v) byLine.set(l, v); });
   const lines = [...byLine.values()];
@@ -10528,12 +10565,88 @@ function istSummary(meta, x) {
     brs: [],
   };
   x.b.forEach((arr, k) => { if (meta.bLens[k] > 0) arr.forEach((c, i) => lcov.brs.push({ line: meta.bLines[k], key: k, i, count: c })); });
-  return { statements: x.s, branches: x.b.flat(), functions: x.f, lines, lcov, uncovered: unc.length ? unc : [...new Set(brl)].sort((a, b) => a - b) };
+  return { fc: meta.sMap ? istFileCoverage(path, meta, x) : null, statements: x.s, branches: x.b.flat(), functions: x.f, lines, lcov, uncovered: unc.length ? unc : [...new Set(brl)].sort((a, b) => a - b) };
+}
+// istanbul-lib-report 3's default 'pkg' summarizer: files grouped by directory under their common parent,
+// children sorted by path string. Returns the visit as a list of {kind: 'summary'|'detail'|'end', node}.
+function pkgTree(paths) {
+  const els = (p) => p.split('/').filter(Boolean);
+  const parents = paths.map((p) => els(p).slice(0, -1));
+  let common = parents[0] || [];
+  for (const q of parents) { let i = 0; while (i < common.length && i < q.length && common[i] === q[i]) i++; common = common.slice(0, i); }
+  const items = paths.map((p) => ({ file: p, path: els(p).slice(common.length) }));
+  const dirs = new Map();
+  for (const it of items) { const k = it.path.slice(0, -1).join('/'); if (!dirs.has(k)) dirs.set(k, { path: it.path.slice(0, -1), files: [] }); dirs.get(k).files.push(it); }
+  const dirList = [...dirs.values()];
+  let prefix = null;
+  if (dirList.length > 1 && dirList.some((d) => d.path.length === 0)) prefix = common.length === 0 ? 'root' : common[common.length - 1];
+  const str = (a) => a.join('/');
+  const withPfx = (a) => (prefix ? [prefix, ...a] : a);
+  const byPath = (x, y) => { const a = str(x.p), b = str(y.p); return a < b ? -1 : a > b ? 1 : 0; };
+  const seq = [];
+  const visitDir = (d, isRoot) => {
+    const fileNodes = d.files.map((it) => ({ p: isRoot && dirList.length === 1 ? it.path : withPfx(it.path), it })).sort(byPath);
+    seq.push({ kind: 'summary', root: isRoot, name: isRoot ? '' : str(withPfx(d.path)).replace(/\//g, '.').replace(/\.$/, ''), files: d.files.map((x) => x.file) });
+    for (const fnode of fileNodes) seq.push({ kind: 'detail', file: fnode.it.file, name: fnode.it.path[fnode.it.path.length - 1] });
+    seq.push({ kind: 'end', root: isRoot });
+  };
+  if (dirList.length === 1) visitDir(dirList[0], true);
+  else {
+    seq.push({ kind: 'summary', root: true, name: '', files: [] });
+    for (const d of dirList.map((d) => ({ d, p: withPfx(d.path) })).sort(byPath)) visitDir(d.d, false);
+    seq.push({ kind: 'end', root: true });
+  }
+  return seq;
+}
+const treeFiles = (files) => pkgTree(Object.keys(files)).filter((x) => x.kind === 'detail').map((x) => x.file);
+function jsonText(files) {
+  let out = '{', first = true;
+  for (const p of treeFiles(files)) { if (!files[p].fc) continue; out += (first ? '' : ',') + JSON.stringify(p) + ': ' + JSON.stringify(files[p].fc) + '\n'; first = false; }
+  return out + '}\n';
+}
+// clover.xml as istanbul-reports 3.1 writes it (the two timestamps aside)
+function cloverText(files, sums, total) {
+  const out = ['<?xml version="1.0" encoding="UTF-8"?>'];
+  const stack = [];
+  const ind = (s) => '  '.repeat(stack.length) + s;
+  const attrs = (o) => Object.entries(o).map(([k, v]) => ` ${k}="${v}"`).join('');
+  const open = (n, o) => { out.push(ind(`<${n}${attrs(o)}>`)); stack.push(n); };
+  const close = () => { const n = stack.pop(); out.push(ind(`</${n}>`)); };
+  const inline = (n, o) => out.push(ind(`<${n}${attrs(o)}/>`));
+  const metrics = (m) => inline('metrics', { statements: m.lines.total, coveredstatements: m.lines.covered, conditionals: m.branches.total, coveredconditionals: m.branches.covered, methods: m.functions.total, coveredmethods: m.functions.covered });
+  const seq = pkgTree(Object.keys(files));
+  const sumOf = (list) => { const z = zeroSum(); for (const f of list) addSum(z, sums[f]); return z; };
+  const packages = seq.filter((x) => x.kind === 'summary' && x.files.length).length;
+  const nfiles = seq.filter((x) => x.kind === 'detail').length;
+  const now = Date.now().toString();
+  open('coverage', { generated: now, clover: '3.2.0' });
+  open('project', { timestamp: now, name: 'All files' });
+  inline('metrics', { statements: total.lines.total, coveredstatements: total.lines.covered, conditionals: total.branches.total, coveredconditionals: total.branches.covered, methods: total.functions.total, coveredmethods: total.functions.covered, elements: total.lines.total + total.branches.total + total.functions.total, coveredelements: total.lines.covered + total.branches.covered + total.functions.covered, complexity: 0, loc: total.lines.total, ncloc: total.lines.total, packages, files: nfiles, classes: nfiles });
+  for (const x of seq) {
+    if (x.kind === 'summary' && !x.root && x.files.length) { open('package', { name: x.name }); metrics(sumOf(x.files)); }
+    else if (x.kind === 'end' && !x.root && stack[stack.length - 1] === 'package') close();
+    else if (x.kind === 'detail') {
+      const fc = files[x.file].fc;
+      open('file', { name: x.name, path: x.file });
+      metrics(sums[x.file]);
+      const byLine = {};
+      if (fc) Object.entries(fc.branchMap).forEach(([k, m]) => { const l = m.line || m.loc.start.line; (byLine[l] = byLine[l] || []).push(...fc.b[k]); });
+      for (const [l, c] of (files[x.file].lcov ? files[x.file].lcov.lines : [])) {
+        const a = { num: l, count: c, type: 'stmt' };
+        const bd = byLine[l];
+        if (bd) { a.type = 'cond'; a.truecount = bd.filter((v) => v > 0).length; a.falsecount = bd.length - a.truecount; }
+        inline('line', a);
+      }
+      close();
+    }
+  }
+  while (stack.length) close();
+  return out.join('\n') + '\n';
 }
 // lcov.info exactly as istanbul-reports 3.1 lcovonly writes it (SF relative to the project root)
 function lcovText(files, sums, root) {
   const out = [];
-  for (const p of Object.keys(files).sort()) {
+  for (const p of treeFiles(files)) {
     const d = files[p].lcov, s = sums[p];
     if (!d) continue;
     out.push('TN:', 'SF:' + relative(root, p));
@@ -10608,19 +10721,22 @@ async function coverageReport() {
   }
   const files = {};
   for (const [p, list] of per) {
+    // (v8) fc.path is filled below
     // each window is one "process" to mergeProcessCovs, exactly as jest passes one per test file
     const merged = V8COV.mergeProcessCovs(list.map((sc) => ({ result: [{ scriptId: '0', url: p, functions: JSON.parse(JSON.stringify(sc.functions)) }] })));
     const sc = merged.result[0];
     files[p] = toIstanbul(list[0].code, list[0].wrap, sc.functions, false);
   }
-  for (const [p, x] of ist) files[p] = istSummary(metas[p], x);
+  for (const [p, x] of ist) files[p] = istSummary(metas[p], x, p);
   if (cfg && cfg.collectCoverageFrom) for (const p of walkFiles(root, covFilter(cfg))) {
     if (files[p]) continue;
     if (mode === 'istanbul') {
       let meta; try { meta = istPlan(readFileSync(p, 'utf8'), 'x').meta; } catch { continue; }
-      files[p] = istSummary(meta, { s: meta.sLines.map(() => 0), f: new Array(meta.fCount).fill(0), b: meta.bLens.map((n) => new Array(n).fill(0)) });
+      files[p] = istSummary(meta, { s: meta.sLines.map(() => 0), f: new Array(meta.fCount).fill(0), b: meta.bLens.map((n) => new Array(n).fill(0)) }, p);
+      if (files[p].fc) { delete files[p].fc._coverageSchema; delete files[p].fc.hash; }   // jest: readInitialCoverage drops both
     } else files[p] = toIstanbul(readFileSync(p, 'utf8'), 0, [], true);
   }
+  for (const p of Object.keys(files)) if (files[p].fc && files[p].fc.path === null) files[p].fc.path = p;
   const sums = {};
   const total = zeroSum();
   for (const p of Object.keys(files).sort()) { sums[p] = summarize(files[p]); addSum(total, sums[p]); }
@@ -10667,7 +10783,9 @@ async function coverageReport() {
   writeFileSync(join(outDir, 'coverage-summary.json'), JSON.stringify(summary));
   if (rnames.includes('lcov') || rnames.includes('lcovonly')) writeFileSync(join(outDir, 'lcov.info'), lcovText(files, sums, root));
   if (rnames.includes('lcov') || rnames.includes('html')) writeHtml(rnames.includes('html') && !rnames.includes('lcov') ? outDir : join(outDir, 'lcov-report'), files, sums, total, root, writeFileSync, mkdirSync);
-  const unsupported = rnames.filter((r) => !['lcov', 'lcovonly', 'html', 'text', 'text-summary', 'json-summary'].includes(r) && (explicit || !['clover', 'json'].includes(r)));
+  if (rnames.includes('json')) writeFileSync(join(outDir, 'coverage-final.json'), jsonText(files));
+  if (rnames.includes('clover')) writeFileSync(join(outDir, 'clover.xml'), cloverText(files, sums, total));
+  const unsupported = rnames.filter((r) => !['lcov', 'lcovonly', 'html', 'text', 'text-summary', 'json-summary', 'json', 'clover'].includes(r));
   for (const r of unsupported) process.stderr.write(`matest: coverage reporter '${r}' is not supported yet, skipped\n`);
   process.stdout.write(JSON.stringify({ provider: mode === 'istanbul' ? 'babel' : 'v8', files: Object.keys(sums).length, total: { lines: total.lines.pct, statements: total.statements.pct, branches: total.branches.pct, functions: total.functions.pct }, thresholds_ok: fails.length === 0, threshold_failures: fails, summary_json: relative(process.cwd(), join(outDir, 'coverage-summary.json')) }) + '\n');
 }

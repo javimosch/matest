@@ -117,8 +117,18 @@ natural-compare and jest's mock serializer), so `.snap` files are byte-identical
 matchers, hints, `toThrowErrorMatchingSnapshot`, inline snapshots (written without prettier; jest accepts them).
 `conformance/jest-snapshot.sh`; counts in the result (`summary.snapshots`) and on stderr.
 
+## M11 — json/clover reporters, snapshot serializers — **v0.12.0**
+`coverage-final.json` and `clover.xml` as istanbul-reports 3.1 writes them, so jest's default reporter set
+(clover, json, lcov, text) is complete: exact FileCoverage data for both providers (istanbul's maps and its
+sha1 `hash` over the zero-count data with `inputSourceMap: null`; v8-to-istanbul's per-line maps, which
+`trimEnd()` the source and clamp ranges to it), istanbul-lib-report's `pkg` tree for file order and clover
+packages, and never-loaded files without `hash`/`_coverageSchema` as readInitialCoverage leaves them.
+Byte-identical to jest on the fixture and a real codebase's coverage-gated files, both providers.
+`snapshotSerializers` (loaded in the test file's registry, first listed wins) and `expect.addSnapshotSerializer`:
+byte-identical `.snap` output.
+
 ## Still open
-- jest drop-in: jsdom, `projects`, clover/cobertura/json coverage reporters, custom transforms, snapshotSerializers.
+- jest drop-in: jsdom, `projects`, cobertura/teamcity reporters, custom transforms.
 - `update` (cli-update-spec): needs a public `/version` endpoint serving `{version, download, sha256}`;
   GitHub releases alone do not provide that shape. `telemetry`: needs a collector URL. Both need a hosting decision.
 - JS: snapshots, `.only`, module mocks. PHP: mocks, per-test timeouts.

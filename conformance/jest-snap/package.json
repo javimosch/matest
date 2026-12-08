@@ -1,1 +1,11 @@
-{ "name": "jest-snap-fixture", "private": true, "jest": { "testEnvironment": "node", "transform": {} } }
+{
+  "name": "jest-snap-fixture",
+  "private": true,
+  "jest": {
+    "testEnvironment": "node",
+    "transform": {},
+    "snapshotSerializers": [
+      "<rootDir>/money-serializer.js"
+    ]
+  }
+}

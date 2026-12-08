@@ -1,0 +1,16 @@
+// Jest Snapshot v1, https://goo.gl/fbAQLP
+
+exports[`added serializer (old print API) wins over the built-in Date printing 1`] = `
+{
+  "at": Day(2021-03-04),
+}
+`;
+
+exports[`config serializer 1`] = `
+{
+  "items": [
+    Money<0.05 "USD">,
+  ],
+  "total": Money<12.50 "EUR">,
+}
+`;

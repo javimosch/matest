@@ -20,7 +20,7 @@ import { createHash } from 'node:crypto';
 const out = (o) => writeSync(1, '\n@@matest ' + JSON.stringify(o) + '\n');
 const realRequire = createRequire(import.meta.url);
 const REAL = { setTimeout, clearTimeout, setInterval, clearInterval, setImmediate, clearImmediate, queueMicrotask, Date };
-const show = (v) => (typeof v === 'string' ? JSON.stringify(v) : isAsym(v) ? v.toString() : inspect(v, { depth: 4, breakLength: Infinity }));
+const show = (v) => (typeof v === 'string' ? JSON.stringify(v) : isAsym(v) ? (v.toAsymmetricMatcher ? v.toAsymmetricMatcher() : v.toString()) : inspect(v, { depth: 4, breakLength: Infinity }));
 const tag = (v) => Object.prototype.toString.call(v);
 const ASYM = Symbol.for('jest.asymmetricMatcher');
 const isAsym = (v) => !!v && (typeof v === 'object' || typeof v === 'function') && v.$$typeof === ASYM && typeof v.asymmetricMatch === 'function';
@@ -71,6 +71,7 @@ async function loadJestConfig(root) {
     coverageThreshold: raw.coverageThreshold || null,
     coverageDirectory: abs(raw.coverageDirectory || 'coverage'),
     coverageProvider: raw.coverageProvider || 'babel',
+    coverageReporters: raw.coverageReporters || null,
     unsupported: ['projects', 'preset', 'globalSetup', 'globalTeardown', 'snapshotSerializers', 'testRunner'].filter((k) => raw[k] && raw[k].length !== 0),
   };
   if (c.testEnvironment !== 'node' && !/jest-environment-node/.test(c.testEnvironment)) c.unsupported.push('testEnvironment=' + c.testEnvironment);
@@ -157,6 +158,122 @@ function makeClock(ctxDate) {
   ck.runPendingAsync = async () => { const ids = new Set(ck.timers.keys()); const end = Math.max(ck.now, ...[...ck.timers.values()].map((t) => t.at)); let t; await yieldReal(); while ((t = next(end)) && ids.has(t.id)) { ids.delete(t.id); fire(t); await yieldReal(); } };
   ck.toNext = (steps = 1) => { for (let i = 0; i < steps; i++) { const t = next(Infinity); if (!t) break; ck.advance(t.at - ck.now); } };
   return ck;
+}
+
+// ================================ snapshots ===================================================
+// jest-snapshot 29: serialize with pretty-format (snapshotFormat {escapeString:false, printBasicPrototype:false},
+// escapeRegex, printFunctionName:false, indent 2), extra line breaks around multi-line values, keys
+// "<test name> <n>", files __snapshots__/<test file>.snap with keys in natural order.
+const SNAP_HEADER = '// Jest Snapshot v1, https://goo.gl/fbAQLP';
+const snapSerialize = (v) => PF.format(v, { escapeRegex: true, indent: 2, plugins: PF.plugins, printFunctionName: false, escapeString: false, printBasicPrototype: false }).replace(/\r\n|\r/g, '\n');
+const extraBreaks = (s) => (s.includes('\n') ? `\n${s}\n` : s);
+const noExtraBreaks = (s) => (s.length > 2 && s.startsWith('\n') && s.endsWith('\n') ? s.slice(1, -1) : s);
+const btick = (s) => '`' + s.replace(/`|\\|\$\{/g, '\\$&') + '`';
+function isCI() { const e = process.env; return !!(e.CI && e.CI !== 'false') || !!(e.CONTINUOUS_INTEGRATION || e.BUILD_NUMBER || e.RUN_ID || e.GITHUB_ACTIONS || e.GITLAB_CI); }
+function snapUpdateMode() {
+  const u = process.env.MATEST_SNAPSHOT_UPDATE;
+  if (u === 'all') return 'all';
+  const ci = process.env.MATEST_CI !== undefined ? process.env.MATEST_CI === '1' : isCI();
+  return ci ? 'none' : 'new';
+}
+function deepMerge(target, source) {
+  const isObj = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
+  const isAnyish = (x) => isAsym(x) && ['Any', 'Anything'].includes(x.toString());
+  if (Array.isArray(target) && Array.isArray(source)) { const o = Array.from(target); source.forEach((s, i) => { const t = o[i]; o[i] = Array.isArray(t) && Array.isArray(s) ? deepMerge(t, s) : isObj(t) && !isAnyish(s) ? deepMerge(t, s) : s; }); return o; }
+  if (isObj(target) && isObj(source)) { const o = { ...target }; for (const k of Object.keys(source)) o[k] = isObj(source[k]) && !source[k].$$typeof ? (k in target ? deepMerge(target[k], source[k]) : source[k]) : Array.isArray(source[k]) ? deepMerge(target[k], source[k]) : source[k]; return o; }
+  return Array.isArray(target) ? source : target;
+}
+function lineDiff(a, b) {
+  const x = String(a).split('\n'), y = String(b).split('\n'), out = [];
+  const n = Math.max(x.length, y.length);
+  for (let i = 0; i < n; i++) { if (x[i] === y[i]) out.push('  ' + x[i]); else { if (x[i] !== undefined) out.push('- ' + x[i]); if (y[i] !== undefined) out.push('+ ' + y[i]); } }
+  return out.join('\n');
+}
+function stripAddedIndentation(snapshot) {
+  const lines = snapshot.split('\n');
+  if (lines.length <= 2) return snapshot;
+  if (lines[0].trim() !== '' || lines[lines.length - 1].trim() !== '') return snapshot;
+  const indentation = lines[1].match(/^\s*/)[0];
+  for (let i = 1; i < lines.length - 1; i++) {
+    if (lines[i] !== '') { if (lines[i].indexOf(indentation) !== 0) return snapshot; lines[i] = lines[i].substring(indentation.length); }
+  }
+  lines[lines.length - 1] = '';
+  return lines.join('\n');
+}
+function makeSnapState(testFile) {
+  const path = join(dirname(testFile), '__snapshots__', basename(testFile) + '.snap');
+  const update = snapUpdateMode();
+  const data = Object.create(null);
+  let existed = existsSync(path);
+  if (existed) { try { new Function('exports', readFileSync(path, 'utf8'))(data); } catch {} }
+  const unchecked = new Set(Object.keys(data));
+  const counters = new Map();
+  const inlines = [];
+  const S = { path, update, added: 0, updated: 0, matched: 0, unmatched: 0, removed: 0, dirty: false };
+  const next = (name) => { const c = (counters.get(name) || 0) + 1; counters.set(name, c); return c; };
+  S.fail = (name) => { const c = next(name); unchecked.delete(name + ' ' + c); };
+  S.markChecked = (name) => { for (const k of [...unchecked]) if (k.replace(/ \d+$/, '') === name) unchecked.delete(k); };
+  S.match = (name, received, isInline, inlineSnap, site) => {
+    const count = next(name), key = name + ' ' + count;
+    if (!(isInline && data[key] !== undefined)) unchecked.delete(key);
+    const rec = extraBreaks(snapSerialize(received));
+    const expected = isInline ? (inlineSnap === undefined ? undefined : stripAddedIndentation(inlineSnap)) : data[key];
+    const pass = expected === rec || (isInline && expected !== undefined && noExtraBreaks(expected) === noExtraBreaks(rec));
+    const has = expected !== undefined;
+    const persisted = isInline || existed;
+    if (pass && !isInline) data[key] = rec;
+    const write = () => { if (isInline) { if (site) inlines.push({ site, value: rec }); } else data[key] = rec; S.dirty = true; };
+    if ((has && update === 'all') || ((!has || !persisted) && (update === 'new' || update === 'all'))) {
+      if (update === 'all') { if (!pass) { if (has) S.updated++; else S.added++; write(); } else S.matched++; }
+      else { write(); S.added++; }
+      return { pass: true, key };
+    }
+    if (!pass) { S.unmatched++; return { pass: false, key, actual: noExtraBreaks(rec), expected: has ? noExtraBreaks(expected) : undefined }; }
+    S.matched++;
+    return { pass: true, key };
+  };
+  S.save = () => {
+    if (update === 'all' && unchecked.size) { for (const k of unchecked) { delete data[k]; S.removed++; } S.dirty = true; }
+    const keys = Object.keys(data);
+    const { writeFileSync, mkdirSync, unlinkSync } = realRequire('node:fs');
+    if ((S.dirty || unchecked.size) && keys.length) {   // jest rewrites (re-sorted) whenever keys went unchecked
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, `${SNAP_HEADER}\n\n${keys.sort(PF.naturalCompare).map((k) => `exports[${btick(k)}] = ${btick(data[k].replace(/\r\n|\r/g, '\n'))};`).join('\n\n')}\n`);
+    } else if (!keys.length && existed && update === 'all') { unlinkSync(path); }
+    if (inlines.length) writeInlineSnapshots(testFile, inlines);
+    return { file: relative(process.cwd(), path), added: S.added, updated: S.updated, matched: S.matched, unmatched: S.unmatched, removed: S.removed, obsolete: update === 'all' ? 0 : unchecked.size };
+  };
+  return S;
+}
+// inline snapshots: splice a template literal into the matcher call (jest formats with prettier; matest
+// indents the value two spaces past the line the call is on)
+function writeInlineSnapshots(testFile, inlines) {
+  const { writeFileSync } = realRequire('node:fs');
+  let src = readFileSync(testFile, 'utf8');
+  const { ast } = istParse(src.startsWith('#!') ? '//' + src.slice(2) : src);
+  const calls = [];
+  (function walk(n) {
+    if (n.type === 'CallExpression' && n.callee.type === 'MemberExpression' && !n.callee.computed && /^(toMatchInlineSnapshot|toThrowErrorMatchingInlineSnapshot)$/.test(n.callee.property.name)) calls.push(n);
+    for (const k of Object.keys(n)) { const v = n[k]; for (const c of Array.isArray(v) ? v : [v]) if (c && typeof c === 'object' && typeof c.type === 'string') walk(c); }
+  })(ast);
+  const edits = [];
+  for (const { site, value } of inlines) {
+    const call = calls.find((c) => c.callee.property.loc.start.line === site.line && c.callee.property.loc.start.column === site.column);
+    if (!call) { process.stderr.write(`matest: could not locate the inline snapshot call at ${basename(testFile)}:${site.line}\n`); continue; }
+    const lineStart = src.lastIndexOf('\n', call.start) + 1;
+    const indent = src.slice(lineStart).match(/^[ \t]*/)[0];
+    const body = value.includes('\n') ? '\n' + noExtraBreaks(value).split('\n').map((l) => (l ? indent + '  ' + l : l)).join('\n') + '\n' + indent : value;
+    const lit = btick(body);
+    const isMatch = call.callee.property.name === 'toMatchInlineSnapshot';
+    const last = call.arguments[call.arguments.length - 1];
+    const lastIsSnap = last && (last.type === 'TemplateLiteral' || (last.type === 'Literal' && typeof last.value === 'string'));
+    if (lastIsSnap) edits.push({ start: last.start, end: last.end, text: lit });
+    else if (call.arguments.length && isMatch) edits.push({ start: last.end, end: last.end, text: ', ' + lit });
+    else { const open = src.indexOf('(', call.callee.end); edits.push({ start: open + 1, end: open + 1, text: lit }); }
+  }
+  edits.sort((a, b) => b.start - a.start);
+  for (const e of edits) src = src.slice(0, e.start) + e.text + src.slice(e.end);
+  writeFileSync(testFile, src);
 }
 
 // ================================ per-file jest API ==========================================
@@ -308,15 +425,18 @@ function makeApi(file, cfg, ctxGlobal) {
     return equals(obj, sub, false);
   }
   // ---- asymmetric matchers -----------------------------------------------------------------------
-  const asym = (name, sample, match, inverse) => ({ $$typeof: ASYM, sample, inverse: !!inverse, asymmetricMatch: (o) => { const r = match(o); return inverse ? !r : r; }, toString: () => (inverse ? 'Not' : '') + name + (sample === undefined ? '' : '<' + (typeof sample === 'function' ? sample.name : show(sample)) + '>'), toAsymmetricMatcher() { return this.toString(); }, getExpectedType() { return 'any'; } });
+  // shaped like jest's AsymmetricMatcher classes (toString names, toAsymmetricMatcher), which is what
+  // pretty-format's AsymmetricMatcher plugin prints in snapshots
+  const asym = (str, sample, match, inverse, display) => ({ $$typeof: ASYM, sample, inverse: !!inverse, asymmetricMatch: (o) => { const r = match(o); return inverse ? !r : r; }, toString: () => str, toAsymmetricMatcher: () => (display || str), getExpectedType() { return 'any'; } });
+  const fnName = (f) => (f && f.name) || (String(f).match(/^(?:async )?function\s*([\w$]*)/) || [])[1] || 'anonymous';
   const asymFactories = (inv) => ({
     anything: () => asym('Anything', undefined, (o) => o != null, inv),
-    any: (C) => { if (C === undefined) throw new TypeError('any() expects to be passed a constructor function. Please pass one or use anything() to match any object.'); return asym('Any', C, (o) => isA(C, o), inv); },
-    objectContaining: (s) => asym('ObjectContaining', s, (o) => o != null && typeof o === 'object' && ownKeys(s, true).every((k) => hasProp(o, k) && equals(o[k], s[k], false)), inv),
-    arrayContaining: (s) => asym('ArrayContaining', s, (o) => Array.isArray(o) && s.every((x) => o.some((y) => equals(y, x, false))), inv),
-    stringContaining: (s) => asym('StringContaining', s, (o) => typeof o === 'string' && o.includes(s), inv),
-    stringMatching: (s) => asym('StringMatching', s, (o) => typeof o === 'string' && (typeof s === 'string' ? new RegExp(s) : s).test(o), inv),
-    closeTo: (n, d = 2) => asym('CloseTo', n, (o) => typeof o === 'number' && Math.abs(o - n) < Math.pow(10, -d) / 2, inv),
+    any: (C) => { if (C === undefined) throw new TypeError('any() expects to be passed a constructor function. Please pass one or use anything() to match any object.'); return asym('Any', C, (o) => isA(C, o), inv, `Any<${fnName(C)}>`); },
+    objectContaining: (s) => asym(`Object${inv ? 'Not' : ''}Containing`, s, (o) => o != null && typeof o === 'object' && ownKeys(s, true).every((k) => hasProp(o, k) && equals(o[k], s[k], false)), inv),
+    arrayContaining: (s) => asym(`Array${inv ? 'Not' : ''}Containing`, s, (o) => Array.isArray(o) && s.every((x) => o.some((y) => equals(y, x, false))), inv),
+    stringContaining: (s) => asym(`String${inv ? 'Not' : ''}Containing`, s, (o) => typeof o === 'string' && o.includes(s), inv),
+    stringMatching: (s) => { const re = typeof s === 'string' ? new RegExp(s) : s; return asym(`String${inv ? 'Not' : ''}Matching`, re, (o) => typeof o === 'string' && re.test(o), inv); },
+    closeTo: (n, d = 2) => asym(`Number${inv ? 'Not' : ''}CloseTo`, n, (o) => typeof o === 'number' && Math.abs(o - n) < Math.pow(10, -d) / 2, inv, `Number${inv ? 'Not' : ''}CloseTo ${n} (${d} digit${d === 1 ? '' : 's'})`),
   });
 
   // ---- matchers --------------------------------------------------------------------------------
@@ -381,10 +501,10 @@ function makeApi(file, cfg, ctxGlobal) {
       toHaveReturnedWith: (v) => { needMock(actual, 'toHaveReturnedWith'); chk(rets().some((r) => equals(r.value, v, false)), `expected a return of ${show(v)}`, v, rets().map((r) => r.value)); },
       toHaveLastReturnedWith: (v) => { needMock(actual, 'toHaveLastReturnedWith'); const r = actual.mock.results[actual.mock.results.length - 1]; chk(r && r.type === 'return' && equals(r.value, v, false), `expected last return ${show(v)}`, v, r && r.value); },
       toHaveNthReturnedWith: (n, v) => { needMock(actual, 'toHaveNthReturnedWith'); const r = actual.mock.results[n - 1]; chk(r && r.type === 'return' && equals(r.value, v, false), `expected return #${n} ${show(v)}`, v, r && r.value); },
-      toMatchSnapshot: () => { throw new Fail('matest: snapshots are not supported yet (toMatchSnapshot)', 'snapshot support', 'none'); },
-      toMatchInlineSnapshot: () => { throw new Fail('matest: snapshots are not supported yet (toMatchInlineSnapshot)', 'snapshot support', 'none'); },
-      toThrowErrorMatchingSnapshot: () => { throw new Fail('matest: snapshots are not supported yet', 'snapshot support', 'none'); },
-      toThrowErrorMatchingInlineSnapshot: () => { throw new Fail('matest: snapshots are not supported yet', 'snapshot support', 'none'); },
+      toMatchSnapshot: (a, b) => snapMatch(actual, neg, false, a, b, false, fromPromise),
+      toMatchInlineSnapshot: (a, b) => snapMatch(actual, neg, true, a, b, false, fromPromise),
+      toThrowErrorMatchingSnapshot: (hint) => snapMatch(actual, neg, false, hint, undefined, true, fromPromise),
+      toThrowErrorMatchingInlineSnapshot: (inl) => snapMatch(actual, neg, true, inl, undefined, true, fromPromise),
     };
     Object.assign(m, { toBeCalled: m.toHaveBeenCalled, toBeCalledTimes: m.toHaveBeenCalledTimes, toBeCalledWith: m.toHaveBeenCalledWith, lastCalledWith: m.toHaveBeenLastCalledWith, nthCalledWith: m.toHaveBeenNthCalledWith, toReturn: m.toHaveReturned, toReturnTimes: m.toHaveReturnedTimes, toReturnWith: m.toHaveReturnedWith, lastReturnedWith: m.toHaveLastReturnedWith, nthReturnedWith: m.toHaveNthReturnedWith, toThrowError: m.toThrow });
     for (const [name, fn] of Object.entries(st.matchers)) {
@@ -401,6 +521,39 @@ function makeApi(file, cfg, ctxGlobal) {
   function matcherCtx(isNot, fromPromise) {
     return { isNot, promise: fromPromise ? 'rejects' : '', equals: (a, b) => equals(a, b, false), expand: false,
       utils: { printReceived: show, printExpected: show, stringify: show, matcherHint: (n) => n, diff: (a, b) => `- ${show(a)}\n+ ${show(b)}`, iterableEquality: () => undefined, subsetEquality: (a, b) => subset(a, b), EXPECTED_COLOR: (s) => s, RECEIVED_COLOR: (s) => s, BOLD_WEIGHT: (s) => s, DIM_COLOR: (s) => s, printWithType: (n, v) => show(v), ensureNoExpected: () => {}, ensureNumbers: () => {} } };
+  }
+  // ---- snapshots (jest-snapshot 29's State.match semantics) -----------------------------------------
+  const snap = st.snap = makeSnapState(file);
+  function snapMatch(actual, neg, inline, a, b, throws, fromPromise) {
+    st.assertions++;
+    if (neg) throw new Fail('Snapshot matchers cannot be used with not.', '', '');
+    let received = actual;
+    if (throws) {
+      let err;
+      if (fromPromise) err = actual; else { try { actual(); } catch (e) { err = e; } }
+      if (err === undefined) throw new Fail('Received function did not throw', 'a throw', 'no throw');
+      received = err && err.message !== undefined ? err.message : err;
+    }
+    let props, hint, inl;
+    if (inline) { if (throws) inl = a; else if (typeof a === 'string') inl = a; else { props = a; inl = b; } }
+    else if (typeof a === 'string') hint = a; else { props = a; hint = b; }
+    const testName = st.jestName + (hint ? ': ' + hint : '');
+    if (props !== undefined) {
+      if (typeof props !== 'object' || props === null) throw new Fail('Expected properties must be an object', 'object', show(props));
+      if (typeof received !== 'object' || received === null) throw new Fail('Received value must be an object when the matcher has properties', 'object', show(received));
+      if (!subset(received, props)) { snap.fail(testName); throw new Fail(`Snapshot properties mismatched: expected ${show(received)} to match properties ${show(props)}`, show(props), show(received)); }
+      received = deepMerge(received, props);
+    }
+    const r = snap.match(testName, received, inline, inl, inline ? callSite() : null);
+    if (!r.pass) {
+      if (r.expected === undefined) throw new Fail(`New snapshot was not written. The update flag must be explicitly passed to write a new snapshot.\n\nThis is likely because this test is run in a continuous integration (CI) environment in which snapshots are not written by default.\n\nReceived:${r.actual.includes('\n') ? '\n' : ' '}${r.actual}`, '(no snapshot)', r.actual);
+      throw new Fail(`Snapshot \`${r.key}\` mismatched (run with -u to update)\n- Snapshot\n+ Received\n\n${lineDiff(r.expected, r.actual)}`, r.expected, r.actual);
+    }
+  }
+  function callSite() {
+    const s = String(new Error().stack).split('\n').find((l) => l.includes(file) && !l.includes('matest-js'));
+    const m = s && s.match(/:(\d+):(\d+)\)?\s*$/);
+    return m ? { line: +m[1], column: +m[2] - 1 } : null;
   }
   function expect(actual, ...rest) {
     if (rest.length) throw new Error('Expect takes at most one argument.');
@@ -430,8 +583,8 @@ function makeApi(file, cfg, ctxGlobal) {
   expect.not = asymFactories(true);
   expect.assertions = (n) => { st.expectN = n; };
   expect.hasAssertions = () => { st.hasAssertions = true; };
-  expect.extend = (ms) => { Object.assign(st.matchers, ms); for (const [name, fn] of Object.entries(ms)) { const mkAsym = (inv) => (...a) => asym(name, a, (o) => { const r = fn.call(matcherCtx(false), o, ...a); return !!(r && r.pass); }, inv); expect[name] = mkAsym(false); expect.not[name] = mkAsym(true); } };
-  expect.getState = () => ({ assertionCalls: st.assertions, currentTestName: st.currentTestName, testPath: file, expectedAssertionsNumber: st.expectN });
+  expect.extend = (ms) => { Object.assign(st.matchers, ms); for (const [name, fn] of Object.entries(ms)) { const mkAsym = (inv) => (...a) => asym((inv ? 'not.' : '') + name, a, (o) => { const r = fn.call(matcherCtx(false), o, ...a); return !!(r && r.pass); }, inv, `${inv ? 'not.' : ''}${name}<${a.map(String).join(', ')}>`); expect[name] = mkAsym(false); expect.not[name] = mkAsym(true); } };
+  expect.getState = () => ({ assertionCalls: st.assertions, currentTestName: st.jestName, testPath: file, expectedAssertionsNumber: st.expectN });
   expect.setState = () => {};
   expect.addSnapshotSerializer = () => {};
   G.expect = expect;
@@ -695,7 +848,7 @@ function makeRuntime(cfg, ctx, api, testFile) {
     if (f) exp = f();
     else {
       const mp = (Module.isBuiltin(name) || !name.startsWith('.') ? rootMock(name) : null) || adjacentMock(key);
-      exp = mp ? loadModule(mp, from) : api.automock(requireActual(from, name));
+      exp = mp ? loadModule(mp, from) : api.automock(actualForAutomock(from, name, key));
     }
     mockRegistry.set(key, exp);
     return exp;
@@ -713,6 +866,18 @@ function makeRuntime(cfg, ctx, api, testFile) {
       if (automockAll && !key.includes('/node_modules/')) return getMock(from, name, key);
     }
     return requireActual(from, name);
+  }
+  // jest's _generateMock: the real module is loaded once per test file in a throwaway registry,
+  // so a later requireActual loads (and runs) it again
+  const automockSrc = new Map();
+  function actualForAutomock(from, name, key) {
+    if (automockSrc.has(key)) return automockSrc.get(key);
+    const r0 = registry, m0 = mockRegistry;
+    registry = new Map(); mockRegistry = new Map();
+    let exp;
+    try { exp = requireActual(from, name); } finally { registry = r0; mockRegistry = m0; }
+    automockSrc.set(key, exp);
+    return exp;
   }
   function requireActual(from, name) {
     const r = resolveFrom(from, name);
@@ -791,7 +956,7 @@ function makeRuntime(cfg, ctx, api, testFile) {
     j.deepUnmock = j.unmock;
     j.requireActual = (name) => requireActual(from, name);
     j.requireMock = (name) => getMock(from, name, keyFor(from, name));
-    j.createMockFromModule = (name) => api.automock(requireActual(from, name));
+    j.createMockFromModule = (name) => api.automock(actualForAutomock(from, name, keyFor(from, name)));
     j.genMockFromModule = j.createMockFromModule;
     j.resetModules = () => { registry = new Map(); mockRegistry = new Map(); return j; };
     j.isolateModules = (f) => { const r0 = registry, m0 = mockRegistry; registry = new Map(); mockRegistry = new Map(); try { f(); } finally { registry = r0; mockRegistry = m0; } return j; };
@@ -907,7 +1072,9 @@ async function runTree(api, cfg, file, rel) {
       const name = [...path, k.name].filter(Boolean).join(' > ');
       if (!k.test) { await runSuite(k, [...path, k.name], [...bef, ...k.beforeEach], [...k.afterEach, ...aft], isSel(k, inOnly), k.mode === 'skip'); continue; }
       if (k.mode === 'todo') { report(name, 'todo', 0); continue; }
-      if (k.mode === 'skip' || (only && !isSel(k, inOnly)) || !selected(name)) { report(name, 'skipped', 0); continue; }
+      const jestName = [...path, k.name].filter(Boolean).join(' ');
+      if (k.mode === 'skip' || (only && !isSel(k, inOnly)) || !selected(name)) { if (st.snap) st.snap.markChecked(jestName); report(name, 'skipped', 0); continue; }
+      st.jestName = jestName;
       const t0 = Date.now();
       st.assertions = 0; st.expectN = null; st.hasAssertions = false; st.currentTestName = name;
       if (cfg) { if (cfg.clearMocks) api.jestBase.clearAllMocks(); if (cfg.resetMocks) api.jestBase.resetAllMocks(); if (cfg.restoreMocks) api.jestBase.restoreAllMocks(); }
@@ -923,6 +1090,7 @@ async function runTree(api, cfg, file, rel) {
         } catch (e) { if (k.failing && !(e instanceof Fail && e.message === 'failing test passed')) err = null; else err = e; }
       }
       for (const h of aft) { try { await invoke(h.fn, h.fn.length > 0, tmo(h), 'an afterEach hook'); } catch (e) { if (!err) err = e; } }
+      if (err && st.snap) st.snap.markChecked(jestName);   // jest: a failed test's snapshots are not obsolete
       report(name, err ? 'failed' : 'passed', Date.now() - t0, err);
     }
     for (const h of s.after) {
@@ -970,6 +1138,8 @@ async function runFileInContext(f, rel) {
   }
   await runTree(api, JEST, f, rel || relative(process.cwd(), f));
   cleanup();
+  try { const sn = api.st.snap.save(); if (sn.added || sn.updated || sn.unmatched || sn.removed || sn.obsolete || sn.matched) out({ event: 'snapshot', ...sn }); }
+  catch (e) { out({ event: 'suite_error', status: 'errored', message: 'saving snapshots failed: ' + String((e && e.message) || e) }); }
   await new Promise((r) => REAL.setImmediate(r));   // let the file's own 0-ms timers fire while it is current
   await covWindow();
   out({ event: 'summary', passed: 0, failed: 0 });
@@ -993,6 +1163,2077 @@ async function initJest() {
   JEST = await loadJestConfig(resolve(process.env.MATEST_JEST));
 }
 
+// ---- vendored: pretty-format 29.7.0 (+ plugins), ansi-styles 5.2.0, react-is 18.3.1, jest-snapshot 29.7.0
+// mockSerializer, natural-compare 1.4.0 (MIT, its notice in the file) -- unmodified apart from the require
+// paths: jest's own snapshot serializer, so .snap files come out byte-identical to jest's ----
+/*
+--- pretty-format, jest-snapshot (mockSerializer) ---
+MIT License
+
+Copyright (c) Meta Platforms, Inc. and affiliates.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+--- ansi-styles ---
+MIT License
+
+Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (sindresorhus.com)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+--- react-is ---
+MIT License
+
+Copyright (c) Facebook, Inc. and its affiliates.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+const PF = (() => {
+  const defs = {
+  'pretty-format': function (exports, require, module) {
+'use strict';
+
+Object.defineProperty(exports, '__esModule', {
+  value: true
+});
+exports.default = exports.DEFAULT_OPTIONS = void 0;
+exports.format = format;
+exports.plugins = void 0;
+var _ansiStyles = _interopRequireDefault(require('ansi-styles'));
+var _collections = require('pf/collections');
+var _AsymmetricMatcher = _interopRequireDefault(
+  require('pf/plugins/AsymmetricMatcher')
+);
+var _DOMCollection = _interopRequireDefault(require('pf/plugins/DOMCollection'));
+var _DOMElement = _interopRequireDefault(require('pf/plugins/DOMElement'));
+var _Immutable = _interopRequireDefault(require('pf/plugins/Immutable'));
+var _ReactElement = _interopRequireDefault(require('pf/plugins/ReactElement'));
+var _ReactTestComponent = _interopRequireDefault(
+  require('pf/plugins/ReactTestComponent')
+);
+function _interopRequireDefault(obj) {
+  return obj && obj.__esModule ? obj : {default: obj};
+}
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ */
+
+/* eslint-disable local/ban-types-eventually */
+
+const toString = Object.prototype.toString;
+const toISOString = Date.prototype.toISOString;
+const errorToString = Error.prototype.toString;
+const regExpToString = RegExp.prototype.toString;
+
+/**
+ * Explicitly comparing typeof constructor to function avoids undefined as name
+ * when mock identity-obj-proxy returns the key as the value for any key.
+ */
+const getConstructorName = val =>
+  (typeof val.constructor === 'function' && val.constructor.name) || 'Object';
+
+/* global window */
+/** Is val is equal to global window object? Works even if it does not exist :) */
+const isWindow = val => typeof window !== 'undefined' && val === window;
+const SYMBOL_REGEXP = /^Symbol\((.*)\)(.*)$/;
+const NEWLINE_REGEXP = /\n/gi;
+class PrettyFormatPluginError extends Error {
+  constructor(message, stack) {
+    super(message);
+    this.stack = stack;
+    this.name = this.constructor.name;
+  }
+}
+function isToStringedArrayType(toStringed) {
+  return (
+    toStringed === '[object Array]' ||
+    toStringed === '[object ArrayBuffer]' ||
+    toStringed === '[object DataView]' ||
+    toStringed === '[object Float32Array]' ||
+    toStringed === '[object Float64Array]' ||
+    toStringed === '[object Int8Array]' ||
+    toStringed === '[object Int16Array]' ||
+    toStringed === '[object Int32Array]' ||
+    toStringed === '[object Uint8Array]' ||
+    toStringed === '[object Uint8ClampedArray]' ||
+    toStringed === '[object Uint16Array]' ||
+    toStringed === '[object Uint32Array]'
+  );
+}
+function printNumber(val) {
+  return Object.is(val, -0) ? '-0' : String(val);
+}
+function printBigInt(val) {
+  return String(`${val}n`);
+}
+function printFunction(val, printFunctionName) {
+  if (!printFunctionName) {
+    return '[Function]';
+  }
+  return `[Function ${val.name || 'anonymous'}]`;
+}
+function printSymbol(val) {
+  return String(val).replace(SYMBOL_REGEXP, 'Symbol($1)');
+}
+function printError(val) {
+  return `[${errorToString.call(val)}]`;
+}
+
+/**
+ * The first port of call for printing an object, handles most of the
+ * data-types in JS.
+ */
+function printBasicValue(val, printFunctionName, escapeRegex, escapeString) {
+  if (val === true || val === false) {
+    return `${val}`;
+  }
+  if (val === undefined) {
+    return 'undefined';
+  }
+  if (val === null) {
+    return 'null';
+  }
+  const typeOf = typeof val;
+  if (typeOf === 'number') {
+    return printNumber(val);
+  }
+  if (typeOf === 'bigint') {
+    return printBigInt(val);
+  }
+  if (typeOf === 'string') {
+    if (escapeString) {
+      return `"${val.replace(/"|\\/g, '\\$&')}"`;
+    }
+    return `"${val}"`;
+  }
+  if (typeOf === 'function') {
+    return printFunction(val, printFunctionName);
+  }
+  if (typeOf === 'symbol') {
+    return printSymbol(val);
+  }
+  const toStringed = toString.call(val);
+  if (toStringed === '[object WeakMap]') {
+    return 'WeakMap {}';
+  }
+  if (toStringed === '[object WeakSet]') {
+    return 'WeakSet {}';
+  }
+  if (
+    toStringed === '[object Function]' ||
+    toStringed === '[object GeneratorFunction]'
+  ) {
+    return printFunction(val, printFunctionName);
+  }
+  if (toStringed === '[object Symbol]') {
+    return printSymbol(val);
+  }
+  if (toStringed === '[object Date]') {
+    return isNaN(+val) ? 'Date { NaN }' : toISOString.call(val);
+  }
+  if (toStringed === '[object Error]') {
+    return printError(val);
+  }
+  if (toStringed === '[object RegExp]') {
+    if (escapeRegex) {
+      // https://github.com/benjamingr/RegExp.escape/blob/main/polyfill.js
+      return regExpToString.call(val).replace(/[\\^$*+?.()|[\]{}]/g, '\\$&');
+    }
+    return regExpToString.call(val);
+  }
+  if (val instanceof Error) {
+    return printError(val);
+  }
+  return null;
+}
+
+/**
+ * Handles more complex objects ( such as objects with circular references.
+ * maps and sets etc )
+ */
+function printComplexValue(
+  val,
+  config,
+  indentation,
+  depth,
+  refs,
+  hasCalledToJSON
+) {
+  if (refs.indexOf(val) !== -1) {
+    return '[Circular]';
+  }
+  refs = refs.slice();
+  refs.push(val);
+  const hitMaxDepth = ++depth > config.maxDepth;
+  const min = config.min;
+  if (
+    config.callToJSON &&
+    !hitMaxDepth &&
+    val.toJSON &&
+    typeof val.toJSON === 'function' &&
+    !hasCalledToJSON
+  ) {
+    return printer(val.toJSON(), config, indentation, depth, refs, true);
+  }
+  const toStringed = toString.call(val);
+  if (toStringed === '[object Arguments]') {
+    return hitMaxDepth
+      ? '[Arguments]'
+      : `${min ? '' : 'Arguments '}[${(0, _collections.printListItems)(
+          val,
+          config,
+          indentation,
+          depth,
+          refs,
+          printer
+        )}]`;
+  }
+  if (isToStringedArrayType(toStringed)) {
+    return hitMaxDepth
+      ? `[${val.constructor.name}]`
+      : `${
+          min
+            ? ''
+            : !config.printBasicPrototype && val.constructor.name === 'Array'
+            ? ''
+            : `${val.constructor.name} `
+        }[${(0, _collections.printListItems)(
+          val,
+          config,
+          indentation,
+          depth,
+          refs,
+          printer
+        )}]`;
+  }
+  if (toStringed === '[object Map]') {
+    return hitMaxDepth
+      ? '[Map]'
+      : `Map {${(0, _collections.printIteratorEntries)(
+          val.entries(),
+          config,
+          indentation,
+          depth,
+          refs,
+          printer,
+          ' => '
+        )}}`;
+  }
+  if (toStringed === '[object Set]') {
+    return hitMaxDepth
+      ? '[Set]'
+      : `Set {${(0, _collections.printIteratorValues)(
+          val.values(),
+          config,
+          indentation,
+          depth,
+          refs,
+          printer
+        )}}`;
+  }
+
+  // Avoid failure to serialize global window object in jsdom test environment.
+  // For example, not even relevant if window is prop of React element.
+  return hitMaxDepth || isWindow(val)
+    ? `[${getConstructorName(val)}]`
+    : `${
+        min
+          ? ''
+          : !config.printBasicPrototype && getConstructorName(val) === 'Object'
+          ? ''
+          : `${getConstructorName(val)} `
+      }{${(0, _collections.printObjectProperties)(
+        val,
+        config,
+        indentation,
+        depth,
+        refs,
+        printer
+      )}}`;
+}
+function isNewPlugin(plugin) {
+  return plugin.serialize != null;
+}
+function printPlugin(plugin, val, config, indentation, depth, refs) {
+  let printed;
+  try {
+    printed = isNewPlugin(plugin)
+      ? plugin.serialize(val, config, indentation, depth, refs, printer)
+      : plugin.print(
+          val,
+          valChild => printer(valChild, config, indentation, depth, refs),
+          str => {
+            const indentationNext = indentation + config.indent;
+            return (
+              indentationNext +
+              str.replace(NEWLINE_REGEXP, `\n${indentationNext}`)
+            );
+          },
+          {
+            edgeSpacing: config.spacingOuter,
+            min: config.min,
+            spacing: config.spacingInner
+          },
+          config.colors
+        );
+  } catch (error) {
+    throw new PrettyFormatPluginError(error.message, error.stack);
+  }
+  if (typeof printed !== 'string') {
+    throw new Error(
+      `pretty-format: Plugin must return type "string" but instead returned "${typeof printed}".`
+    );
+  }
+  return printed;
+}
+function findPlugin(plugins, val) {
+  for (let p = 0; p < plugins.length; p++) {
+    try {
+      if (plugins[p].test(val)) {
+        return plugins[p];
+      }
+    } catch (error) {
+      throw new PrettyFormatPluginError(error.message, error.stack);
+    }
+  }
+  return null;
+}
+function printer(val, config, indentation, depth, refs, hasCalledToJSON) {
+  const plugin = findPlugin(config.plugins, val);
+  if (plugin !== null) {
+    return printPlugin(plugin, val, config, indentation, depth, refs);
+  }
+  const basicResult = printBasicValue(
+    val,
+    config.printFunctionName,
+    config.escapeRegex,
+    config.escapeString
+  );
+  if (basicResult !== null) {
+    return basicResult;
+  }
+  return printComplexValue(
+    val,
+    config,
+    indentation,
+    depth,
+    refs,
+    hasCalledToJSON
+  );
+}
+const DEFAULT_THEME = {
+  comment: 'gray',
+  content: 'reset',
+  prop: 'yellow',
+  tag: 'cyan',
+  value: 'green'
+};
+const DEFAULT_THEME_KEYS = Object.keys(DEFAULT_THEME);
+
+// could be replaced by `satisfies` operator in the future: https://github.com/microsoft/TypeScript/issues/47920
+const toOptionsSubtype = options => options;
+const DEFAULT_OPTIONS = toOptionsSubtype({
+  callToJSON: true,
+  compareKeys: undefined,
+  escapeRegex: false,
+  escapeString: true,
+  highlight: false,
+  indent: 2,
+  maxDepth: Infinity,
+  maxWidth: Infinity,
+  min: false,
+  plugins: [],
+  printBasicPrototype: true,
+  printFunctionName: true,
+  theme: DEFAULT_THEME
+});
+exports.DEFAULT_OPTIONS = DEFAULT_OPTIONS;
+function validateOptions(options) {
+  Object.keys(options).forEach(key => {
+    if (!Object.prototype.hasOwnProperty.call(DEFAULT_OPTIONS, key)) {
+      throw new Error(`pretty-format: Unknown option "${key}".`);
+    }
+  });
+  if (options.min && options.indent !== undefined && options.indent !== 0) {
+    throw new Error(
+      'pretty-format: Options "min" and "indent" cannot be used together.'
+    );
+  }
+  if (options.theme !== undefined) {
+    if (options.theme === null) {
+      throw new Error('pretty-format: Option "theme" must not be null.');
+    }
+    if (typeof options.theme !== 'object') {
+      throw new Error(
+        `pretty-format: Option "theme" must be of type "object" but instead received "${typeof options.theme}".`
+      );
+    }
+  }
+}
+const getColorsHighlight = options =>
+  DEFAULT_THEME_KEYS.reduce((colors, key) => {
+    const value =
+      options.theme && options.theme[key] !== undefined
+        ? options.theme[key]
+        : DEFAULT_THEME[key];
+    const color = value && _ansiStyles.default[value];
+    if (
+      color &&
+      typeof color.close === 'string' &&
+      typeof color.open === 'string'
+    ) {
+      colors[key] = color;
+    } else {
+      throw new Error(
+        `pretty-format: Option "theme" has a key "${key}" whose value "${value}" is undefined in ansi-styles.`
+      );
+    }
+    return colors;
+  }, Object.create(null));
+const getColorsEmpty = () =>
+  DEFAULT_THEME_KEYS.reduce((colors, key) => {
+    colors[key] = {
+      close: '',
+      open: ''
+    };
+    return colors;
+  }, Object.create(null));
+const getPrintFunctionName = options =>
+  options?.printFunctionName ?? DEFAULT_OPTIONS.printFunctionName;
+const getEscapeRegex = options =>
+  options?.escapeRegex ?? DEFAULT_OPTIONS.escapeRegex;
+const getEscapeString = options =>
+  options?.escapeString ?? DEFAULT_OPTIONS.escapeString;
+const getConfig = options => ({
+  callToJSON: options?.callToJSON ?? DEFAULT_OPTIONS.callToJSON,
+  colors: options?.highlight ? getColorsHighlight(options) : getColorsEmpty(),
+  compareKeys:
+    typeof options?.compareKeys === 'function' || options?.compareKeys === null
+      ? options.compareKeys
+      : DEFAULT_OPTIONS.compareKeys,
+  escapeRegex: getEscapeRegex(options),
+  escapeString: getEscapeString(options),
+  indent: options?.min
+    ? ''
+    : createIndent(options?.indent ?? DEFAULT_OPTIONS.indent),
+  maxDepth: options?.maxDepth ?? DEFAULT_OPTIONS.maxDepth,
+  maxWidth: options?.maxWidth ?? DEFAULT_OPTIONS.maxWidth,
+  min: options?.min ?? DEFAULT_OPTIONS.min,
+  plugins: options?.plugins ?? DEFAULT_OPTIONS.plugins,
+  printBasicPrototype: options?.printBasicPrototype ?? true,
+  printFunctionName: getPrintFunctionName(options),
+  spacingInner: options?.min ? ' ' : '\n',
+  spacingOuter: options?.min ? '' : '\n'
+});
+function createIndent(indent) {
+  return new Array(indent + 1).join(' ');
+}
+
+/**
+ * Returns a presentation string of your `val` object
+ * @param val any potential JavaScript object
+ * @param options Custom settings
+ */
+function format(val, options) {
+  if (options) {
+    validateOptions(options);
+    if (options.plugins) {
+      const plugin = findPlugin(options.plugins, val);
+      if (plugin !== null) {
+        return printPlugin(plugin, val, getConfig(options), '', 0, []);
+      }
+    }
+  }
+  const basicResult = printBasicValue(
+    val,
+    getPrintFunctionName(options),
+    getEscapeRegex(options),
+    getEscapeString(options)
+  );
+  if (basicResult !== null) {
+    return basicResult;
+  }
+  return printComplexValue(val, getConfig(options), '', 0, []);
+}
+const plugins = {
+  AsymmetricMatcher: _AsymmetricMatcher.default,
+  DOMCollection: _DOMCollection.default,
+  DOMElement: _DOMElement.default,
+  Immutable: _Immutable.default,
+  ReactElement: _ReactElement.default,
+  ReactTestComponent: _ReactTestComponent.default
+};
+exports.plugins = plugins;
+var _default = format;
+exports.default = _default;
+
+  },
+  'pf/collections': function (exports, require, module) {
+'use strict';
+
+Object.defineProperty(exports, '__esModule', {
+  value: true
+});
+exports.printIteratorEntries = printIteratorEntries;
+exports.printIteratorValues = printIteratorValues;
+exports.printListItems = printListItems;
+exports.printObjectProperties = printObjectProperties;
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+
+const getKeysOfEnumerableProperties = (object, compareKeys) => {
+  const rawKeys = Object.keys(object);
+  const keys = compareKeys !== null ? rawKeys.sort(compareKeys) : rawKeys;
+  if (Object.getOwnPropertySymbols) {
+    Object.getOwnPropertySymbols(object).forEach(symbol => {
+      if (Object.getOwnPropertyDescriptor(object, symbol).enumerable) {
+        keys.push(symbol);
+      }
+    });
+  }
+  return keys;
+};
+
+/**
+ * Return entries (for example, of a map)
+ * with spacing, indentation, and comma
+ * without surrounding punctuation (for example, braces)
+ */
+function printIteratorEntries(
+  iterator,
+  config,
+  indentation,
+  depth,
+  refs,
+  printer,
+  // Too bad, so sad that separator for ECMAScript Map has been ' => '
+  // What a distracting diff if you change a data structure to/from
+  // ECMAScript Object or Immutable.Map/OrderedMap which use the default.
+  separator = ': '
+) {
+  let result = '';
+  let width = 0;
+  let current = iterator.next();
+  if (!current.done) {
+    result += config.spacingOuter;
+    const indentationNext = indentation + config.indent;
+    while (!current.done) {
+      result += indentationNext;
+      if (width++ === config.maxWidth) {
+        result += '…';
+        break;
+      }
+      const name = printer(
+        current.value[0],
+        config,
+        indentationNext,
+        depth,
+        refs
+      );
+      const value = printer(
+        current.value[1],
+        config,
+        indentationNext,
+        depth,
+        refs
+      );
+      result += name + separator + value;
+      current = iterator.next();
+      if (!current.done) {
+        result += `,${config.spacingInner}`;
+      } else if (!config.min) {
+        result += ',';
+      }
+    }
+    result += config.spacingOuter + indentation;
+  }
+  return result;
+}
+
+/**
+ * Return values (for example, of a set)
+ * with spacing, indentation, and comma
+ * without surrounding punctuation (braces or brackets)
+ */
+function printIteratorValues(
+  iterator,
+  config,
+  indentation,
+  depth,
+  refs,
+  printer
+) {
+  let result = '';
+  let width = 0;
+  let current = iterator.next();
+  if (!current.done) {
+    result += config.spacingOuter;
+    const indentationNext = indentation + config.indent;
+    while (!current.done) {
+      result += indentationNext;
+      if (width++ === config.maxWidth) {
+        result += '…';
+        break;
+      }
+      result += printer(current.value, config, indentationNext, depth, refs);
+      current = iterator.next();
+      if (!current.done) {
+        result += `,${config.spacingInner}`;
+      } else if (!config.min) {
+        result += ',';
+      }
+    }
+    result += config.spacingOuter + indentation;
+  }
+  return result;
+}
+
+/**
+ * Return items (for example, of an array)
+ * with spacing, indentation, and comma
+ * without surrounding punctuation (for example, brackets)
+ **/
+function printListItems(list, config, indentation, depth, refs, printer) {
+  let result = '';
+  if (list.length) {
+    result += config.spacingOuter;
+    const indentationNext = indentation + config.indent;
+    for (let i = 0; i < list.length; i++) {
+      result += indentationNext;
+      if (i === config.maxWidth) {
+        result += '…';
+        break;
+      }
+      if (i in list) {
+        result += printer(list[i], config, indentationNext, depth, refs);
+      }
+      if (i < list.length - 1) {
+        result += `,${config.spacingInner}`;
+      } else if (!config.min) {
+        result += ',';
+      }
+    }
+    result += config.spacingOuter + indentation;
+  }
+  return result;
+}
+
+/**
+ * Return properties of an object
+ * with spacing, indentation, and comma
+ * without surrounding punctuation (for example, braces)
+ */
+function printObjectProperties(val, config, indentation, depth, refs, printer) {
+  let result = '';
+  const keys = getKeysOfEnumerableProperties(val, config.compareKeys);
+  if (keys.length) {
+    result += config.spacingOuter;
+    const indentationNext = indentation + config.indent;
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      const name = printer(key, config, indentationNext, depth, refs);
+      const value = printer(val[key], config, indentationNext, depth, refs);
+      result += `${indentationNext + name}: ${value}`;
+      if (i < keys.length - 1) {
+        result += `,${config.spacingInner}`;
+      } else if (!config.min) {
+        result += ',';
+      }
+    }
+    result += config.spacingOuter + indentation;
+  }
+  return result;
+}
+
+  },
+  'pf/plugins/AsymmetricMatcher': function (exports, require, module) {
+'use strict';
+
+Object.defineProperty(exports, '__esModule', {
+  value: true
+});
+exports.test = exports.serialize = exports.default = void 0;
+var _collections = require('pf/collections');
+var Symbol = globalThis['jest-symbol-do-not-touch'] || globalThis.Symbol;
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ */
+const asymmetricMatcher =
+  typeof Symbol === 'function' && Symbol.for
+    ? Symbol.for('jest.asymmetricMatcher')
+    : 0x1357a5;
+const SPACE = ' ';
+const serialize = (val, config, indentation, depth, refs, printer) => {
+  const stringedValue = val.toString();
+  if (
+    stringedValue === 'ArrayContaining' ||
+    stringedValue === 'ArrayNotContaining'
+  ) {
+    if (++depth > config.maxDepth) {
+      return `[${stringedValue}]`;
+    }
+    return `${stringedValue + SPACE}[${(0, _collections.printListItems)(
+      val.sample,
+      config,
+      indentation,
+      depth,
+      refs,
+      printer
+    )}]`;
+  }
+  if (
+    stringedValue === 'ObjectContaining' ||
+    stringedValue === 'ObjectNotContaining'
+  ) {
+    if (++depth > config.maxDepth) {
+      return `[${stringedValue}]`;
+    }
+    return `${stringedValue + SPACE}{${(0, _collections.printObjectProperties)(
+      val.sample,
+      config,
+      indentation,
+      depth,
+      refs,
+      printer
+    )}}`;
+  }
+  if (
+    stringedValue === 'StringMatching' ||
+    stringedValue === 'StringNotMatching'
+  ) {
+    return (
+      stringedValue +
+      SPACE +
+      printer(val.sample, config, indentation, depth, refs)
+    );
+  }
+  if (
+    stringedValue === 'StringContaining' ||
+    stringedValue === 'StringNotContaining'
+  ) {
+    return (
+      stringedValue +
+      SPACE +
+      printer(val.sample, config, indentation, depth, refs)
+    );
+  }
+  if (typeof val.toAsymmetricMatcher !== 'function') {
+    throw new Error(
+      `Asymmetric matcher ${val.constructor.name} does not implement toAsymmetricMatcher()`
+    );
+  }
+  return val.toAsymmetricMatcher();
+};
+exports.serialize = serialize;
+const test = val => val && val.$$typeof === asymmetricMatcher;
+exports.test = test;
+const plugin = {
+  serialize,
+  test
+};
+var _default = plugin;
+exports.default = _default;
+
+  },
+  'pf/plugins/DOMCollection': function (exports, require, module) {
+'use strict';
+
+Object.defineProperty(exports, '__esModule', {
+  value: true
+});
+exports.test = exports.serialize = exports.default = void 0;
+var _collections = require('pf/collections');
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ */
+
+const SPACE = ' ';
+const OBJECT_NAMES = ['DOMStringMap', 'NamedNodeMap'];
+const ARRAY_REGEXP = /^(HTML\w*Collection|NodeList)$/;
+const testName = name =>
+  OBJECT_NAMES.indexOf(name) !== -1 || ARRAY_REGEXP.test(name);
+const test = val =>
+  val &&
+  val.constructor &&
+  !!val.constructor.name &&
+  testName(val.constructor.name);
+exports.test = test;
+const isNamedNodeMap = collection =>
+  collection.constructor.name === 'NamedNodeMap';
+const serialize = (collection, config, indentation, depth, refs, printer) => {
+  const name = collection.constructor.name;
+  if (++depth > config.maxDepth) {
+    return `[${name}]`;
+  }
+  return (
+    (config.min ? '' : name + SPACE) +
+    (OBJECT_NAMES.indexOf(name) !== -1
+      ? `{${(0, _collections.printObjectProperties)(
+          isNamedNodeMap(collection)
+            ? Array.from(collection).reduce((props, attribute) => {
+                props[attribute.name] = attribute.value;
+                return props;
+              }, {})
+            : {
+                ...collection
+              },
+          config,
+          indentation,
+          depth,
+          refs,
+          printer
+        )}}`
+      : `[${(0, _collections.printListItems)(
+          Array.from(collection),
+          config,
+          indentation,
+          depth,
+          refs,
+          printer
+        )}]`)
+  );
+};
+exports.serialize = serialize;
+const plugin = {
+  serialize,
+  test
+};
+var _default = plugin;
+exports.default = _default;
+
+  },
+  'pf/plugins/DOMElement': function (exports, require, module) {
+'use strict';
+
+Object.defineProperty(exports, '__esModule', {
+  value: true
+});
+exports.test = exports.serialize = exports.default = void 0;
+var _markup = require('pf/plugins/lib/markup');
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ */
+
+const ELEMENT_NODE = 1;
+const TEXT_NODE = 3;
+const COMMENT_NODE = 8;
+const FRAGMENT_NODE = 11;
+const ELEMENT_REGEXP = /^((HTML|SVG)\w*)?Element$/;
+const testHasAttribute = val => {
+  try {
+    return typeof val.hasAttribute === 'function' && val.hasAttribute('is');
+  } catch {
+    return false;
+  }
+};
+const testNode = val => {
+  const constructorName = val.constructor.name;
+  const {nodeType, tagName} = val;
+  const isCustomElement =
+    (typeof tagName === 'string' && tagName.includes('-')) ||
+    testHasAttribute(val);
+  return (
+    (nodeType === ELEMENT_NODE &&
+      (ELEMENT_REGEXP.test(constructorName) || isCustomElement)) ||
+    (nodeType === TEXT_NODE && constructorName === 'Text') ||
+    (nodeType === COMMENT_NODE && constructorName === 'Comment') ||
+    (nodeType === FRAGMENT_NODE && constructorName === 'DocumentFragment')
+  );
+};
+const test = val => val?.constructor?.name && testNode(val);
+exports.test = test;
+function nodeIsText(node) {
+  return node.nodeType === TEXT_NODE;
+}
+function nodeIsComment(node) {
+  return node.nodeType === COMMENT_NODE;
+}
+function nodeIsFragment(node) {
+  return node.nodeType === FRAGMENT_NODE;
+}
+const serialize = (node, config, indentation, depth, refs, printer) => {
+  if (nodeIsText(node)) {
+    return (0, _markup.printText)(node.data, config);
+  }
+  if (nodeIsComment(node)) {
+    return (0, _markup.printComment)(node.data, config);
+  }
+  const type = nodeIsFragment(node)
+    ? 'DocumentFragment'
+    : node.tagName.toLowerCase();
+  if (++depth > config.maxDepth) {
+    return (0, _markup.printElementAsLeaf)(type, config);
+  }
+  return (0, _markup.printElement)(
+    type,
+    (0, _markup.printProps)(
+      nodeIsFragment(node)
+        ? []
+        : Array.from(node.attributes, attr => attr.name).sort(),
+      nodeIsFragment(node)
+        ? {}
+        : Array.from(node.attributes).reduce((props, attribute) => {
+            props[attribute.name] = attribute.value;
+            return props;
+          }, {}),
+      config,
+      indentation + config.indent,
+      depth,
+      refs,
+      printer
+    ),
+    (0, _markup.printChildren)(
+      Array.prototype.slice.call(node.childNodes || node.children),
+      config,
+      indentation + config.indent,
+      depth,
+      refs,
+      printer
+    ),
+    config,
+    indentation
+  );
+};
+exports.serialize = serialize;
+const plugin = {
+  serialize,
+  test
+};
+var _default = plugin;
+exports.default = _default;
+
+  },
+  'pf/plugins/Immutable': function (exports, require, module) {
+'use strict';
+
+Object.defineProperty(exports, '__esModule', {
+  value: true
+});
+exports.test = exports.serialize = exports.default = void 0;
+var _collections = require('pf/collections');
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ */
+
+// SENTINEL constants are from https://github.com/facebook/immutable-js
+const IS_ITERABLE_SENTINEL = '@@__IMMUTABLE_ITERABLE__@@';
+const IS_LIST_SENTINEL = '@@__IMMUTABLE_LIST__@@';
+const IS_KEYED_SENTINEL = '@@__IMMUTABLE_KEYED__@@';
+const IS_MAP_SENTINEL = '@@__IMMUTABLE_MAP__@@';
+const IS_ORDERED_SENTINEL = '@@__IMMUTABLE_ORDERED__@@';
+const IS_RECORD_SENTINEL = '@@__IMMUTABLE_RECORD__@@'; // immutable v4
+const IS_SEQ_SENTINEL = '@@__IMMUTABLE_SEQ__@@';
+const IS_SET_SENTINEL = '@@__IMMUTABLE_SET__@@';
+const IS_STACK_SENTINEL = '@@__IMMUTABLE_STACK__@@';
+const getImmutableName = name => `Immutable.${name}`;
+const printAsLeaf = name => `[${name}]`;
+const SPACE = ' ';
+const LAZY = '…'; // Seq is lazy if it calls a method like filter
+
+const printImmutableEntries = (
+  val,
+  config,
+  indentation,
+  depth,
+  refs,
+  printer,
+  type
+) =>
+  ++depth > config.maxDepth
+    ? printAsLeaf(getImmutableName(type))
+    : `${getImmutableName(type) + SPACE}{${(0,
+      _collections.printIteratorEntries)(
+        val.entries(),
+        config,
+        indentation,
+        depth,
+        refs,
+        printer
+      )}}`;
+
+// Record has an entries method because it is a collection in immutable v3.
+// Return an iterator for Immutable Record from version v3 or v4.
+function getRecordEntries(val) {
+  let i = 0;
+  return {
+    next() {
+      if (i < val._keys.length) {
+        const key = val._keys[i++];
+        return {
+          done: false,
+          value: [key, val.get(key)]
+        };
+      }
+      return {
+        done: true,
+        value: undefined
+      };
+    }
+  };
+}
+const printImmutableRecord = (
+  val,
+  config,
+  indentation,
+  depth,
+  refs,
+  printer
+) => {
+  // _name property is defined only for an Immutable Record instance
+  // which was constructed with a second optional descriptive name arg
+  const name = getImmutableName(val._name || 'Record');
+  return ++depth > config.maxDepth
+    ? printAsLeaf(name)
+    : `${name + SPACE}{${(0, _collections.printIteratorEntries)(
+        getRecordEntries(val),
+        config,
+        indentation,
+        depth,
+        refs,
+        printer
+      )}}`;
+};
+const printImmutableSeq = (val, config, indentation, depth, refs, printer) => {
+  const name = getImmutableName('Seq');
+  if (++depth > config.maxDepth) {
+    return printAsLeaf(name);
+  }
+  if (val[IS_KEYED_SENTINEL]) {
+    return `${name + SPACE}{${
+      // from Immutable collection of entries or from ECMAScript object
+      val._iter || val._object
+        ? (0, _collections.printIteratorEntries)(
+            val.entries(),
+            config,
+            indentation,
+            depth,
+            refs,
+            printer
+          )
+        : LAZY
+    }}`;
+  }
+  return `${name + SPACE}[${
+    val._iter ||
+    // from Immutable collection of values
+    val._array ||
+    // from ECMAScript array
+    val._collection ||
+    // from ECMAScript collection in immutable v4
+    val._iterable // from ECMAScript collection in immutable v3
+      ? (0, _collections.printIteratorValues)(
+          val.values(),
+          config,
+          indentation,
+          depth,
+          refs,
+          printer
+        )
+      : LAZY
+  }]`;
+};
+const printImmutableValues = (
+  val,
+  config,
+  indentation,
+  depth,
+  refs,
+  printer,
+  type
+) =>
+  ++depth > config.maxDepth
+    ? printAsLeaf(getImmutableName(type))
+    : `${getImmutableName(type) + SPACE}[${(0,
+      _collections.printIteratorValues)(
+        val.values(),
+        config,
+        indentation,
+        depth,
+        refs,
+        printer
+      )}]`;
+const serialize = (val, config, indentation, depth, refs, printer) => {
+  if (val[IS_MAP_SENTINEL]) {
+    return printImmutableEntries(
+      val,
+      config,
+      indentation,
+      depth,
+      refs,
+      printer,
+      val[IS_ORDERED_SENTINEL] ? 'OrderedMap' : 'Map'
+    );
+  }
+  if (val[IS_LIST_SENTINEL]) {
+    return printImmutableValues(
+      val,
+      config,
+      indentation,
+      depth,
+      refs,
+      printer,
+      'List'
+    );
+  }
+  if (val[IS_SET_SENTINEL]) {
+    return printImmutableValues(
+      val,
+      config,
+      indentation,
+      depth,
+      refs,
+      printer,
+      val[IS_ORDERED_SENTINEL] ? 'OrderedSet' : 'Set'
+    );
+  }
+  if (val[IS_STACK_SENTINEL]) {
+    return printImmutableValues(
+      val,
+      config,
+      indentation,
+      depth,
+      refs,
+      printer,
+      'Stack'
+    );
+  }
+  if (val[IS_SEQ_SENTINEL]) {
+    return printImmutableSeq(val, config, indentation, depth, refs, printer);
+  }
+
+  // For compatibility with immutable v3 and v4, let record be the default.
+  return printImmutableRecord(val, config, indentation, depth, refs, printer);
+};
+
+// Explicitly comparing sentinel properties to true avoids false positive
+// when mock identity-obj-proxy returns the key as the value for any key.
+exports.serialize = serialize;
+const test = val =>
+  val &&
+  (val[IS_ITERABLE_SENTINEL] === true || val[IS_RECORD_SENTINEL] === true);
+exports.test = test;
+const plugin = {
+  serialize,
+  test
+};
+var _default = plugin;
+exports.default = _default;
+
+  },
+  'pf/plugins/ReactElement': function (exports, require, module) {
+'use strict';
+
+Object.defineProperty(exports, '__esModule', {
+  value: true
+});
+exports.test = exports.serialize = exports.default = void 0;
+var ReactIs = _interopRequireWildcard(require('react-is'));
+var _markup = require('pf/plugins/lib/markup');
+function _getRequireWildcardCache(nodeInterop) {
+  if (typeof WeakMap !== 'function') return null;
+  var cacheBabelInterop = new WeakMap();
+  var cacheNodeInterop = new WeakMap();
+  return (_getRequireWildcardCache = function (nodeInterop) {
+    return nodeInterop ? cacheNodeInterop : cacheBabelInterop;
+  })(nodeInterop);
+}
+function _interopRequireWildcard(obj, nodeInterop) {
+  if (!nodeInterop && obj && obj.__esModule) {
+    return obj;
+  }
+  if (obj === null || (typeof obj !== 'object' && typeof obj !== 'function')) {
+    return {default: obj};
+  }
+  var cache = _getRequireWildcardCache(nodeInterop);
+  if (cache && cache.has(obj)) {
+    return cache.get(obj);
+  }
+  var newObj = {};
+  var hasPropertyDescriptor =
+    Object.defineProperty && Object.getOwnPropertyDescriptor;
+  for (var key in obj) {
+    if (key !== 'default' && Object.prototype.hasOwnProperty.call(obj, key)) {
+      var desc = hasPropertyDescriptor
+        ? Object.getOwnPropertyDescriptor(obj, key)
+        : null;
+      if (desc && (desc.get || desc.set)) {
+        Object.defineProperty(newObj, key, desc);
+      } else {
+        newObj[key] = obj[key];
+      }
+    }
+  }
+  newObj.default = obj;
+  if (cache) {
+    cache.set(obj, newObj);
+  }
+  return newObj;
+}
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ */
+
+// Given element.props.children, or subtree during recursive traversal,
+// return flattened array of children.
+const getChildren = (arg, children = []) => {
+  if (Array.isArray(arg)) {
+    arg.forEach(item => {
+      getChildren(item, children);
+    });
+  } else if (arg != null && arg !== false) {
+    children.push(arg);
+  }
+  return children;
+};
+const getType = element => {
+  const type = element.type;
+  if (typeof type === 'string') {
+    return type;
+  }
+  if (typeof type === 'function') {
+    return type.displayName || type.name || 'Unknown';
+  }
+  if (ReactIs.isFragment(element)) {
+    return 'React.Fragment';
+  }
+  if (ReactIs.isSuspense(element)) {
+    return 'React.Suspense';
+  }
+  if (typeof type === 'object' && type !== null) {
+    if (ReactIs.isContextProvider(element)) {
+      return 'Context.Provider';
+    }
+    if (ReactIs.isContextConsumer(element)) {
+      return 'Context.Consumer';
+    }
+    if (ReactIs.isForwardRef(element)) {
+      if (type.displayName) {
+        return type.displayName;
+      }
+      const functionName = type.render.displayName || type.render.name || '';
+      return functionName !== '' ? `ForwardRef(${functionName})` : 'ForwardRef';
+    }
+    if (ReactIs.isMemo(element)) {
+      const functionName =
+        type.displayName || type.type.displayName || type.type.name || '';
+      return functionName !== '' ? `Memo(${functionName})` : 'Memo';
+    }
+  }
+  return 'UNDEFINED';
+};
+const getPropKeys = element => {
+  const {props} = element;
+  return Object.keys(props)
+    .filter(key => key !== 'children' && props[key] !== undefined)
+    .sort();
+};
+const serialize = (element, config, indentation, depth, refs, printer) =>
+  ++depth > config.maxDepth
+    ? (0, _markup.printElementAsLeaf)(getType(element), config)
+    : (0, _markup.printElement)(
+        getType(element),
+        (0, _markup.printProps)(
+          getPropKeys(element),
+          element.props,
+          config,
+          indentation + config.indent,
+          depth,
+          refs,
+          printer
+        ),
+        (0, _markup.printChildren)(
+          getChildren(element.props.children),
+          config,
+          indentation + config.indent,
+          depth,
+          refs,
+          printer
+        ),
+        config,
+        indentation
+      );
+exports.serialize = serialize;
+const test = val => val != null && ReactIs.isElement(val);
+exports.test = test;
+const plugin = {
+  serialize,
+  test
+};
+var _default = plugin;
+exports.default = _default;
+
+  },
+  'pf/plugins/ReactTestComponent': function (exports, require, module) {
+'use strict';
+
+Object.defineProperty(exports, '__esModule', {
+  value: true
+});
+exports.test = exports.serialize = exports.default = void 0;
+var _markup = require('pf/plugins/lib/markup');
+var Symbol = globalThis['jest-symbol-do-not-touch'] || globalThis.Symbol;
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ */
+// Child can be `number` in Stack renderer but not in Fiber renderer.
+
+const testSymbol =
+  typeof Symbol === 'function' && Symbol.for
+    ? Symbol.for('react.test.json')
+    : 0xea71357;
+const getPropKeys = object => {
+  const {props} = object;
+  return props
+    ? Object.keys(props)
+        .filter(key => props[key] !== undefined)
+        .sort()
+    : [];
+};
+const serialize = (object, config, indentation, depth, refs, printer) =>
+  ++depth > config.maxDepth
+    ? (0, _markup.printElementAsLeaf)(object.type, config)
+    : (0, _markup.printElement)(
+        object.type,
+        object.props
+          ? (0, _markup.printProps)(
+              getPropKeys(object),
+              object.props,
+              config,
+              indentation + config.indent,
+              depth,
+              refs,
+              printer
+            )
+          : '',
+        object.children
+          ? (0, _markup.printChildren)(
+              object.children,
+              config,
+              indentation + config.indent,
+              depth,
+              refs,
+              printer
+            )
+          : '',
+        config,
+        indentation
+      );
+exports.serialize = serialize;
+const test = val => val && val.$$typeof === testSymbol;
+exports.test = test;
+const plugin = {
+  serialize,
+  test
+};
+var _default = plugin;
+exports.default = _default;
+
+  },
+  'pf/plugins/lib/markup': function (exports, require, module) {
+'use strict';
+
+Object.defineProperty(exports, '__esModule', {
+  value: true
+});
+exports.printText =
+  exports.printProps =
+  exports.printElementAsLeaf =
+  exports.printElement =
+  exports.printComment =
+  exports.printChildren =
+    void 0;
+var _escapeHTML = _interopRequireDefault(require('pf/plugins/lib/escapeHTML'));
+function _interopRequireDefault(obj) {
+  return obj && obj.__esModule ? obj : {default: obj};
+}
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ */
+
+// Return empty string if keys is empty.
+const printProps = (keys, props, config, indentation, depth, refs, printer) => {
+  const indentationNext = indentation + config.indent;
+  const colors = config.colors;
+  return keys
+    .map(key => {
+      const value = props[key];
+      let printed = printer(value, config, indentationNext, depth, refs);
+      if (typeof value !== 'string') {
+        if (printed.indexOf('\n') !== -1) {
+          printed =
+            config.spacingOuter +
+            indentationNext +
+            printed +
+            config.spacingOuter +
+            indentation;
+        }
+        printed = `{${printed}}`;
+      }
+      return `${
+        config.spacingInner +
+        indentation +
+        colors.prop.open +
+        key +
+        colors.prop.close
+      }=${colors.value.open}${printed}${colors.value.close}`;
+    })
+    .join('');
+};
+
+// Return empty string if children is empty.
+exports.printProps = printProps;
+const printChildren = (children, config, indentation, depth, refs, printer) =>
+  children
+    .map(
+      child =>
+        config.spacingOuter +
+        indentation +
+        (typeof child === 'string'
+          ? printText(child, config)
+          : printer(child, config, indentation, depth, refs))
+    )
+    .join('');
+exports.printChildren = printChildren;
+const printText = (text, config) => {
+  const contentColor = config.colors.content;
+  return (
+    contentColor.open + (0, _escapeHTML.default)(text) + contentColor.close
+  );
+};
+exports.printText = printText;
+const printComment = (comment, config) => {
+  const commentColor = config.colors.comment;
+  return `${commentColor.open}<!--${(0, _escapeHTML.default)(comment)}-->${
+    commentColor.close
+  }`;
+};
+
+// Separate the functions to format props, children, and element,
+// so a plugin could override a particular function, if needed.
+// Too bad, so sad: the traditional (but unnecessary) space
+// in a self-closing tagColor requires a second test of printedProps.
+exports.printComment = printComment;
+const printElement = (
+  type,
+  printedProps,
+  printedChildren,
+  config,
+  indentation
+) => {
+  const tagColor = config.colors.tag;
+  return `${tagColor.open}<${type}${
+    printedProps &&
+    tagColor.close +
+      printedProps +
+      config.spacingOuter +
+      indentation +
+      tagColor.open
+  }${
+    printedChildren
+      ? `>${tagColor.close}${printedChildren}${config.spacingOuter}${indentation}${tagColor.open}</${type}`
+      : `${printedProps && !config.min ? '' : ' '}/`
+  }>${tagColor.close}`;
+};
+exports.printElement = printElement;
+const printElementAsLeaf = (type, config) => {
+  const tagColor = config.colors.tag;
+  return `${tagColor.open}<${type}${tagColor.close} …${tagColor.open} />${tagColor.close}`;
+};
+exports.printElementAsLeaf = printElementAsLeaf;
+
+  },
+  'pf/plugins/lib/escapeHTML': function (exports, require, module) {
+'use strict';
+
+Object.defineProperty(exports, '__esModule', {
+  value: true
+});
+exports.default = escapeHTML;
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ */
+
+function escapeHTML(str) {
+  return str.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+  },
+  'ansi-styles': function (exports, require, module) {
+'use strict';
+
+const ANSI_BACKGROUND_OFFSET = 10;
+
+const wrapAnsi256 = (offset = 0) => code => `\u001B[${38 + offset};5;${code}m`;
+
+const wrapAnsi16m = (offset = 0) => (red, green, blue) => `\u001B[${38 + offset};2;${red};${green};${blue}m`;
+
+function assembleStyles() {
+	const codes = new Map();
+	const styles = {
+		modifier: {
+			reset: [0, 0],
+			// 21 isn't widely supported and 22 does the same thing
+			bold: [1, 22],
+			dim: [2, 22],
+			italic: [3, 23],
+			underline: [4, 24],
+			overline: [53, 55],
+			inverse: [7, 27],
+			hidden: [8, 28],
+			strikethrough: [9, 29]
+		},
+		color: {
+			black: [30, 39],
+			red: [31, 39],
+			green: [32, 39],
+			yellow: [33, 39],
+			blue: [34, 39],
+			magenta: [35, 39],
+			cyan: [36, 39],
+			white: [37, 39],
+
+			// Bright color
+			blackBright: [90, 39],
+			redBright: [91, 39],
+			greenBright: [92, 39],
+			yellowBright: [93, 39],
+			blueBright: [94, 39],
+			magentaBright: [95, 39],
+			cyanBright: [96, 39],
+			whiteBright: [97, 39]
+		},
+		bgColor: {
+			bgBlack: [40, 49],
+			bgRed: [41, 49],
+			bgGreen: [42, 49],
+			bgYellow: [43, 49],
+			bgBlue: [44, 49],
+			bgMagenta: [45, 49],
+			bgCyan: [46, 49],
+			bgWhite: [47, 49],
+
+			// Bright color
+			bgBlackBright: [100, 49],
+			bgRedBright: [101, 49],
+			bgGreenBright: [102, 49],
+			bgYellowBright: [103, 49],
+			bgBlueBright: [104, 49],
+			bgMagentaBright: [105, 49],
+			bgCyanBright: [106, 49],
+			bgWhiteBright: [107, 49]
+		}
+	};
+
+	// Alias bright black as gray (and grey)
+	styles.color.gray = styles.color.blackBright;
+	styles.bgColor.bgGray = styles.bgColor.bgBlackBright;
+	styles.color.grey = styles.color.blackBright;
+	styles.bgColor.bgGrey = styles.bgColor.bgBlackBright;
+
+	for (const [groupName, group] of Object.entries(styles)) {
+		for (const [styleName, style] of Object.entries(group)) {
+			styles[styleName] = {
+				open: `\u001B[${style[0]}m`,
+				close: `\u001B[${style[1]}m`
+			};
+
+			group[styleName] = styles[styleName];
+
+			codes.set(style[0], style[1]);
+		}
+
+		Object.defineProperty(styles, groupName, {
+			value: group,
+			enumerable: false
+		});
+	}
+
+	Object.defineProperty(styles, 'codes', {
+		value: codes,
+		enumerable: false
+	});
+
+	styles.color.close = '\u001B[39m';
+	styles.bgColor.close = '\u001B[49m';
+
+	styles.color.ansi256 = wrapAnsi256();
+	styles.color.ansi16m = wrapAnsi16m();
+	styles.bgColor.ansi256 = wrapAnsi256(ANSI_BACKGROUND_OFFSET);
+	styles.bgColor.ansi16m = wrapAnsi16m(ANSI_BACKGROUND_OFFSET);
+
+	// From https://github.com/Qix-/color-convert/blob/3f0e0d4e92e235796ccb17f6e85c72094a651f49/conversions.js
+	Object.defineProperties(styles, {
+		rgbToAnsi256: {
+			value: (red, green, blue) => {
+				// We use the extended greyscale palette here, with the exception of
+				// black and white. normal palette only has 4 greyscale shades.
+				if (red === green && green === blue) {
+					if (red < 8) {
+						return 16;
+					}
+
+					if (red > 248) {
+						return 231;
+					}
+
+					return Math.round(((red - 8) / 247) * 24) + 232;
+				}
+
+				return 16 +
+					(36 * Math.round(red / 255 * 5)) +
+					(6 * Math.round(green / 255 * 5)) +
+					Math.round(blue / 255 * 5);
+			},
+			enumerable: false
+		},
+		hexToRgb: {
+			value: hex => {
+				const matches = /(?<colorString>[a-f\d]{6}|[a-f\d]{3})/i.exec(hex.toString(16));
+				if (!matches) {
+					return [0, 0, 0];
+				}
+
+				let {colorString} = matches.groups;
+
+				if (colorString.length === 3) {
+					colorString = colorString.split('').map(character => character + character).join('');
+				}
+
+				const integer = Number.parseInt(colorString, 16);
+
+				return [
+					(integer >> 16) & 0xFF,
+					(integer >> 8) & 0xFF,
+					integer & 0xFF
+				];
+			},
+			enumerable: false
+		},
+		hexToAnsi256: {
+			value: hex => styles.rgbToAnsi256(...styles.hexToRgb(hex)),
+			enumerable: false
+		}
+	});
+
+	return styles;
+}
+
+// Make the export immutable
+Object.defineProperty(module, 'exports', {
+	enumerable: true,
+	get: assembleStyles
+});
+
+  },
+  'react-is': function (exports, require, module) {
+/**
+ * @license React
+ * react-is.development.js
+ *
+ * Copyright (c) Facebook, Inc. and its affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ */
+
+'use strict';
+
+if (true) {
+  (function() {
+'use strict';
+
+// ATTENTION
+// When adding new symbols to this file,
+// Please consider also adding to 'react-devtools-shared/src/backend/ReactSymbols'
+// The Symbol used to tag the ReactElement-like types.
+var REACT_ELEMENT_TYPE = Symbol.for('react.element');
+var REACT_PORTAL_TYPE = Symbol.for('react.portal');
+var REACT_FRAGMENT_TYPE = Symbol.for('react.fragment');
+var REACT_STRICT_MODE_TYPE = Symbol.for('react.strict_mode');
+var REACT_PROFILER_TYPE = Symbol.for('react.profiler');
+var REACT_PROVIDER_TYPE = Symbol.for('react.provider');
+var REACT_CONTEXT_TYPE = Symbol.for('react.context');
+var REACT_SERVER_CONTEXT_TYPE = Symbol.for('react.server_context');
+var REACT_FORWARD_REF_TYPE = Symbol.for('react.forward_ref');
+var REACT_SUSPENSE_TYPE = Symbol.for('react.suspense');
+var REACT_SUSPENSE_LIST_TYPE = Symbol.for('react.suspense_list');
+var REACT_MEMO_TYPE = Symbol.for('react.memo');
+var REACT_LAZY_TYPE = Symbol.for('react.lazy');
+var REACT_OFFSCREEN_TYPE = Symbol.for('react.offscreen');
+
+// -----------------------------------------------------------------------------
+
+var enableScopeAPI = false; // Experimental Create Event Handle API.
+var enableCacheElement = false;
+var enableTransitionTracing = false; // No known bugs, but needs performance testing
+
+var enableLegacyHidden = false; // Enables unstable_avoidThisFallback feature in Fiber
+// stuff. Intended to enable React core members to more easily debug scheduling
+// issues in DEV builds.
+
+var enableDebugTracing = false; // Track which Fiber(s) schedule render work.
+
+var REACT_MODULE_REFERENCE;
+
+{
+  REACT_MODULE_REFERENCE = Symbol.for('react.module.reference');
+}
+
+function isValidElementType(type) {
+  if (typeof type === 'string' || typeof type === 'function') {
+    return true;
+  } // Note: typeof might be other than 'symbol' or 'number' (e.g. if it's a polyfill).
+
+
+  if (type === REACT_FRAGMENT_TYPE || type === REACT_PROFILER_TYPE || enableDebugTracing  || type === REACT_STRICT_MODE_TYPE || type === REACT_SUSPENSE_TYPE || type === REACT_SUSPENSE_LIST_TYPE || enableLegacyHidden  || type === REACT_OFFSCREEN_TYPE || enableScopeAPI  || enableCacheElement  || enableTransitionTracing ) {
+    return true;
+  }
+
+  if (typeof type === 'object' && type !== null) {
+    if (type.$$typeof === REACT_LAZY_TYPE || type.$$typeof === REACT_MEMO_TYPE || type.$$typeof === REACT_PROVIDER_TYPE || type.$$typeof === REACT_CONTEXT_TYPE || type.$$typeof === REACT_FORWARD_REF_TYPE || // This needs to include all possible module reference object
+    // types supported by any Flight configuration anywhere since
+    // we don't know which Flight build this will end up being used
+    // with.
+    type.$$typeof === REACT_MODULE_REFERENCE || type.getModuleId !== undefined) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function typeOf(object) {
+  if (typeof object === 'object' && object !== null) {
+    var $$typeof = object.$$typeof;
+
+    switch ($$typeof) {
+      case REACT_ELEMENT_TYPE:
+        var type = object.type;
+
+        switch (type) {
+          case REACT_FRAGMENT_TYPE:
+          case REACT_PROFILER_TYPE:
+          case REACT_STRICT_MODE_TYPE:
+          case REACT_SUSPENSE_TYPE:
+          case REACT_SUSPENSE_LIST_TYPE:
+            return type;
+
+          default:
+            var $$typeofType = type && type.$$typeof;
+
+            switch ($$typeofType) {
+              case REACT_SERVER_CONTEXT_TYPE:
+              case REACT_CONTEXT_TYPE:
+              case REACT_FORWARD_REF_TYPE:
+              case REACT_LAZY_TYPE:
+              case REACT_MEMO_TYPE:
+              case REACT_PROVIDER_TYPE:
+                return $$typeofType;
+
+              default:
+                return $$typeof;
+            }
+
+        }
+
+      case REACT_PORTAL_TYPE:
+        return $$typeof;
+    }
+  }
+
+  return undefined;
+}
+var ContextConsumer = REACT_CONTEXT_TYPE;
+var ContextProvider = REACT_PROVIDER_TYPE;
+var Element = REACT_ELEMENT_TYPE;
+var ForwardRef = REACT_FORWARD_REF_TYPE;
+var Fragment = REACT_FRAGMENT_TYPE;
+var Lazy = REACT_LAZY_TYPE;
+var Memo = REACT_MEMO_TYPE;
+var Portal = REACT_PORTAL_TYPE;
+var Profiler = REACT_PROFILER_TYPE;
+var StrictMode = REACT_STRICT_MODE_TYPE;
+var Suspense = REACT_SUSPENSE_TYPE;
+var SuspenseList = REACT_SUSPENSE_LIST_TYPE;
+var hasWarnedAboutDeprecatedIsAsyncMode = false;
+var hasWarnedAboutDeprecatedIsConcurrentMode = false; // AsyncMode should be deprecated
+
+function isAsyncMode(object) {
+  {
+    if (!hasWarnedAboutDeprecatedIsAsyncMode) {
+      hasWarnedAboutDeprecatedIsAsyncMode = true; // Using console['warn'] to evade Babel and ESLint
+
+      console['warn']('The ReactIs.isAsyncMode() alias has been deprecated, ' + 'and will be removed in React 18+.');
+    }
+  }
+
+  return false;
+}
+function isConcurrentMode(object) {
+  {
+    if (!hasWarnedAboutDeprecatedIsConcurrentMode) {
+      hasWarnedAboutDeprecatedIsConcurrentMode = true; // Using console['warn'] to evade Babel and ESLint
+
+      console['warn']('The ReactIs.isConcurrentMode() alias has been deprecated, ' + 'and will be removed in React 18+.');
+    }
+  }
+
+  return false;
+}
+function isContextConsumer(object) {
+  return typeOf(object) === REACT_CONTEXT_TYPE;
+}
+function isContextProvider(object) {
+  return typeOf(object) === REACT_PROVIDER_TYPE;
+}
+function isElement(object) {
+  return typeof object === 'object' && object !== null && object.$$typeof === REACT_ELEMENT_TYPE;
+}
+function isForwardRef(object) {
+  return typeOf(object) === REACT_FORWARD_REF_TYPE;
+}
+function isFragment(object) {
+  return typeOf(object) === REACT_FRAGMENT_TYPE;
+}
+function isLazy(object) {
+  return typeOf(object) === REACT_LAZY_TYPE;
+}
+function isMemo(object) {
+  return typeOf(object) === REACT_MEMO_TYPE;
+}
+function isPortal(object) {
+  return typeOf(object) === REACT_PORTAL_TYPE;
+}
+function isProfiler(object) {
+  return typeOf(object) === REACT_PROFILER_TYPE;
+}
+function isStrictMode(object) {
+  return typeOf(object) === REACT_STRICT_MODE_TYPE;
+}
+function isSuspense(object) {
+  return typeOf(object) === REACT_SUSPENSE_TYPE;
+}
+function isSuspenseList(object) {
+  return typeOf(object) === REACT_SUSPENSE_LIST_TYPE;
+}
+
+exports.ContextConsumer = ContextConsumer;
+exports.ContextProvider = ContextProvider;
+exports.Element = Element;
+exports.ForwardRef = ForwardRef;
+exports.Fragment = Fragment;
+exports.Lazy = Lazy;
+exports.Memo = Memo;
+exports.Portal = Portal;
+exports.Profiler = Profiler;
+exports.StrictMode = StrictMode;
+exports.Suspense = Suspense;
+exports.SuspenseList = SuspenseList;
+exports.isAsyncMode = isAsyncMode;
+exports.isConcurrentMode = isConcurrentMode;
+exports.isContextConsumer = isContextConsumer;
+exports.isContextProvider = isContextProvider;
+exports.isElement = isElement;
+exports.isForwardRef = isForwardRef;
+exports.isFragment = isFragment;
+exports.isLazy = isLazy;
+exports.isMemo = isMemo;
+exports.isPortal = isPortal;
+exports.isProfiler = isProfiler;
+exports.isStrictMode = isStrictMode;
+exports.isSuspense = isSuspense;
+exports.isSuspenseList = isSuspenseList;
+exports.isValidElementType = isValidElementType;
+exports.typeOf = typeOf;
+  })();
+}
+
+  },
+  'mockSerializer': function (exports, require, module) {
+'use strict';
+
+Object.defineProperty(exports, '__esModule', {
+  value: true
+});
+exports.test = exports.serialize = exports.default = void 0;
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ */
+
+const serialize = (val, config, indentation, depth, refs, printer) => {
+  // Serialize a non-default name, even if config.printFunctionName is false.
+  const name = val.getMockName();
+  const nameString = name === 'jest.fn()' ? '' : ` ${name}`;
+  let callsString = '';
+  if (val.mock.calls.length !== 0) {
+    const indentationNext = indentation + config.indent;
+    callsString = ` {${config.spacingOuter}${indentationNext}"calls": ${printer(
+      val.mock.calls,
+      config,
+      indentationNext,
+      depth,
+      refs
+    )}${config.min ? ', ' : ','}${
+      config.spacingOuter
+    }${indentationNext}"results": ${printer(
+      val.mock.results,
+      config,
+      indentationNext,
+      depth,
+      refs
+    )}${config.min ? '' : ','}${config.spacingOuter}${indentation}}`;
+  }
+  return `[MockFunction${nameString}]${callsString}`;
+};
+exports.serialize = serialize;
+const test = val => val && !!val._isMockFunction;
+exports.test = test;
+const plugin = {
+  serialize,
+  test
+};
+var _default = plugin;
+exports.default = _default;
+
+  },
+  'natural-compare': function (exports, require, module) {
+
+
+
+/*
+ * @version    1.4.0
+ * @date       2015-10-26
+ * @stability  3 - Stable
+ * @author     Lauri Rooden (https://github.com/litejs/natural-compare-lite)
+ * @license    MIT License
+ */
+
+
+var naturalCompare = function(a, b) {
+	var i, codeA
+	, codeB = 1
+	, posA = 0
+	, posB = 0
+	, alphabet = String.alphabet
+
+	function getCode(str, pos, code) {
+		if (code) {
+			for (i = pos; code = getCode(str, i), code < 76 && code > 65;) ++i;
+			return +str.slice(pos - 1, i)
+		}
+		code = alphabet && alphabet.indexOf(str.charAt(pos))
+		return code > -1 ? code + 76 : ((code = str.charCodeAt(pos) || 0), code < 45 || code > 127) ? code
+			: code < 46 ? 65               // -
+			: code < 48 ? code - 1
+			: code < 58 ? code + 18        // 0-9
+			: code < 65 ? code - 11
+			: code < 91 ? code + 11        // A-Z
+			: code < 97 ? code - 37
+			: code < 123 ? code + 5        // a-z
+			: code - 63
+	}
+
+
+	if ((a+="") != (b+="")) for (;codeB;) {
+		codeA = getCode(a, posA++)
+		codeB = getCode(b, posB++)
+
+		if (codeA < 76 && codeB < 76 && codeA > 66 && codeB > 66) {
+			codeA = getCode(a, posA, posA)
+			codeB = getCode(b, posB, posA = i)
+			posB = i
+		}
+
+		if (codeA != codeB) return (codeA < codeB) ? -1 : 1
+	}
+	return 0
+}
+
+try {
+	module.exports = naturalCompare;
+} catch (e) {
+	String.naturalCompare = naturalCompare;
+}
+
+  },
+  };
+  const cache = {};
+  const req = (k) => { if (!(k in defs)) throw new Error('vendored module missing: ' + k); if (!cache[k]) { const module = { exports: {} }; cache[k] = module; defs[k](module.exports, req, module); } return cache[k].exports; };
+  const pf = req('pretty-format');
+  const p = pf.plugins;
+  const mock = req('mockSerializer');
+  return { format: pf.format, plugins: [p.ReactTestComponent, p.ReactElement, p.DOMElement, p.DOMCollection, p.Immutable, mock.default || mock, p.AsymmetricMatcher], naturalCompare: req('natural-compare') };
+})();
+// ---- end vendored pretty-format ----
 // ---- vendored: acorn 8.15.0 (dist/acorn.js), unmodified; the parser for istanbul-style coverage ----
 /*
 MIT License
@@ -7919,7 +10160,7 @@ function istParse(code) {
 // plan(code, varName) -> { inserts, meta: { sLines, fCount, bLens, bLines }, ignoredFile }
 function istPlan(code, varName) {
   const { ast, comments } = istParse(code);
-  const meta = { sLines: [], fCount: 0, bLens: [], bLines: [] };
+  const meta = { sLines: [], fCount: 0, bLens: [], bLines: [], fNames: [], fLines: [] };
   if (comments.some((c) => IST_FILE.test(c.value))) return { inserts: [], meta, ignoredFile: true };
   const ins = [];   // { pos, text, kind: 'open'|'close', span, prio }
   const add = (pos, text, kind, span, prio) => ins.push({ pos, text, kind, span, prio });
@@ -7982,6 +10223,9 @@ function istPlan(code, varName) {
     // holder: the node babel counts (ObjectMethod/ClassMethod = the property/method node), fnNode has the body
     meta.fCount++;
     const i = meta.fCount - 1;
+    const named = (fnNode.type === 'FunctionDeclaration' || fnNode.type === 'FunctionExpression') && fnNode.id && holder === fnNode;
+    meta.fNames.push(named ? fnNode.id.name : '(anonymous_' + i + ')');
+    meta.fLines.push(named ? fnNode.id.loc.start.line : holder.loc.start.line);
     const inc = C('f', i);
     const body = fnNode.body;
     if (body.type === 'BlockStatement') { const { pos, pre } = bodyInsertPos(body); add(pos, pre + inc + ';', 'open', (holder.end - holder.start) + 1, 1); }
@@ -8217,6 +10461,23 @@ function mergeScripts(list) {
   functions.sort((a, b) => a.ranges[0].startOffset - b.ranges[0].startOffset || b.ranges[0].endOffset - a.ranges[0].endOffset);
   return { ...list[0], functions };
 }
+// v8-to-istanbul 9's sliceRange, ported as is (its binary search included): which lines a range touches
+function sliceRange(lines, startCol, endCol) {
+  let start = 0, end = lines.length;
+  while (start < end) {
+    let mid = (start + end) >> 1;
+    if (startCol >= lines[mid].end) start = mid + 1;
+    else if (endCol < lines[mid].start) end = mid - 1;
+    else {
+      end = mid;
+      while (mid >= 0 && startCol < lines[mid].end && endCol >= lines[mid].start) --mid;
+      start = mid + 1;
+      break;
+    }
+  }
+  while (end < lines.length && startCol < lines[end].end && endCol >= lines[end].start) ++end;
+  return lines.slice(start, end);
+}
 function toIstanbul(code, wrap, functions, empty) {
   const lines = [];
   let off = 0;
@@ -8237,20 +10498,21 @@ function toIstanbul(code, wrap, functions, empty) {
     m = t.match(/\/\* [c|v]8 ignore (start|stop)/);
     if (m) { L.ignore = true; all = m[1] === 'start'; ic = 0; }
   }
-  const br = [], fnc = [], brLines = [];
-  if (empty) { for (const L of lines) L.count = 0; br.push(0); fnc.push(0); }
+  const br = [], fnc = [], brLines = [], fnMeta = [], brMeta = [];
+  if (empty) { for (const L of lines) L.count = 0; br.push(0); fnc.push(0); brMeta.push({ line: 1, count: 0 }); fnMeta.push({ line: 1, name: '(empty-report)', count: 0 }); }
   else for (const fn of functions) fn.ranges.forEach((r, i) => {
     const s = Math.max(0, r.startOffset - wrap), e = Math.max(0, r.endOffset - wrap);
-    const hit = lines.filter((L) => L.start <= e && L.end >= s);   // sliceRange
+    const hit = sliceRange(lines, s, e);
     if (!hit.length) return;
-    if (fn.isBlockCoverage) { br.push(r.count); if (r.count === 0) brLines.push(hit[0].line); if (fn.functionName && i === 0) fnc.push(r.count); }
-    else if (fn.functionName) fnc.push(r.count);
+    if (fn.isBlockCoverage) { br.push(r.count); brMeta.push({ line: hit[0].line, count: r.count }); if (r.count === 0) brLines.push(hit[0].line); if (fn.functionName && i === 0) { fnc.push(r.count); fnMeta.push({ line: hit[0].line, name: fn.functionName, count: r.count }); } }
+    else if (fn.functionName) { fnc.push(r.count); fnMeta.push({ line: hit[0].line, name: fn.functionName, count: r.count }); }
     for (const L of hit) if (s <= L.start && e >= L.end && !L.ignore) L.count = r.count;
   });
   const st = lines.map((L) => (L.ignore ? 1 : L.count));
   const unc = lines.filter((L, i) => st[i] === 0).map((L) => L.line);
   // like istanbul's text reporter: with no uncovered line, show the lines of uncovered branches
-  return { statements: st, branches: br, functions: fnc, uncovered: unc.length ? unc : [...new Set(brLines)].sort((a, b) => a - b) };
+  const lcov = { fns: fnMeta, lines: lines.map((L, i) => [L.line, st[i]]), brs: brMeta.map((b, k) => ({ line: b.line, key: k, i: 0, count: b.count })) };
+  return { statements: st, branches: br, functions: fnc, lcov, uncovered: unc.length ? unc : [...new Set(brLines)].sort((a, b) => a - b) };
 }
 // istanbul FileCoverage totals: lines = statements grouped by start line (max count per line)
 function istSummary(meta, x) {
@@ -8260,7 +10522,50 @@ function istSummary(meta, x) {
   const unc = [...byLine.entries()].filter(([, v]) => v === 0).map(([l]) => l).filter((l) => l !== undefined).sort((a, b) => a - b);
   const brl = [];
   x.b.forEach((arr, i) => { if (arr.some((v) => v === 0) && meta.bLines[i] !== undefined) brl.push(meta.bLines[i]); });
-  return { statements: x.s, branches: x.b.flat(), functions: x.f, lines, uncovered: unc.length ? unc : [...new Set(brl)].sort((a, b) => a - b) };
+  const lcov = {
+    fns: x.f.map((c, i) => ({ line: meta.fLines ? meta.fLines[i] : 0, name: meta.fNames ? meta.fNames[i] : '(anonymous_' + i + ')', count: c })),
+    lines: [...byLine.entries()].filter(([l]) => l !== undefined).sort((a, b) => a[0] - b[0]),
+    brs: [],
+  };
+  x.b.forEach((arr, k) => { if (meta.bLens[k] > 0) arr.forEach((c, i) => lcov.brs.push({ line: meta.bLines[k], key: k, i, count: c })); });
+  return { statements: x.s, branches: x.b.flat(), functions: x.f, lines, lcov, uncovered: unc.length ? unc : [...new Set(brl)].sort((a, b) => a - b) };
+}
+// lcov.info exactly as istanbul-reports 3.1 lcovonly writes it (SF relative to the project root)
+function lcovText(files, sums, root) {
+  const out = [];
+  for (const p of Object.keys(files).sort()) {
+    const d = files[p].lcov, s = sums[p];
+    if (!d) continue;
+    out.push('TN:', 'SF:' + relative(root, p));
+    for (const f of d.fns) out.push('FN:' + f.line + ',' + f.name);
+    out.push('FNF:' + s.functions.total, 'FNH:' + s.functions.covered);
+    for (const f of d.fns) out.push('FNDA:' + f.count + ',' + f.name);
+    for (const [l, c] of d.lines) out.push('DA:' + l + ',' + c);
+    out.push('LF:' + s.lines.total, 'LH:' + s.lines.covered);
+    for (const b of d.brs) out.push('BRDA:' + b.line + ',' + b.key + ',' + b.i + ',' + b.count);
+    out.push('BRF:' + s.branches.total, 'BRH:' + s.branches.covered, 'end_of_record');
+  }
+  return out.join('\n') + '\n';
+}
+// html: an index table and one page per file with each line's hit count (matest's own layout)
+function writeHtml(dir, files, sums, total, root, writeFileSync, mkdirSync) {
+  const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const cls = (v) => (v >= 80 ? 'hi' : v >= 50 ? 'mid' : 'lo');
+  const css = 'body{font:14px system-ui,sans-serif;margin:24px;color:#0f172a}table{border-collapse:collapse}td,th{padding:4px 10px;border-bottom:1px solid #e2e8f0;text-align:right}td:first-child,th:first-child{text-align:left}.hi{background:#d1fae5}.mid{background:#fef3c7}.lo{background:#fee2e2}pre{margin:0}.src td{padding:0 8px;border:0;font:12.5px ui-monospace,monospace;text-align:left;white-space:pre}.src .n{color:#94a3b8;text-align:right}.src .c{color:#64748b;text-align:right}.miss{background:#fee2e2}.hit{background:#f0fdf4}a{color:#047857}';
+  const page = (title, body) => `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>${css}</style></head><body>${body}<p style="color:#64748b">matest coverage report</p></body></html>`;
+  const row = (name, s, link) => `<tr><td>${link ? `<a href="${link}">${esc(name)}</a>` : esc(name)}</td>${['statements', 'branches', 'functions', 'lines'].map((k) => `<td class="${cls(s[k].pct)}">${s[k].pct}% <small>(${s[k].covered}/${s[k].total})</small></td>`).join('')}</tr>`;
+  mkdirSync(dir, { recursive: true });
+  const rows = [];
+  for (const p of Object.keys(sums).sort()) {
+    const rel = relative(root, p);
+    const fname = rel.replace(/[\/\\]/g, '__') + '.html';
+    rows.push(row(rel, sums[p], fname));
+    let src = ''; try { src = readFileSync(p, 'utf8'); } catch {}
+    const hits = new Map((files[p].lcov ? files[p].lcov.lines : []));
+    const body = src.split('\n').map((t, i) => { const h = hits.get(i + 1); return `<tr class="${h === undefined ? '' : h > 0 ? 'hit' : 'miss'}"><td class="n">${i + 1}</td><td class="c">${h === undefined ? '' : h + '×'}</td><td>${esc(t)}</td></tr>`; }).join('');
+    writeFileSync(join(dir, fname), page(rel, `<p><a href="index.html">All files</a> / ${esc(rel)}</p><table>${row(rel, sums[p])}</table><br><table class="src">${body}</table>`));
+  }
+  writeFileSync(join(dir, 'index.html'), page('Coverage', `<h1>Coverage</h1><table><tr><th>File</th><th>Statements</th><th>Branches</th><th>Functions</th><th>Lines</th></tr>${row('All files', total)}${rows.join('')}</table>`));
 }
 const pct = (c, t) => (t === 0 ? 100 : Math.floor((1000 * 100 * c) / t / 10) / 100);
 function summarize(d) {
@@ -8354,7 +10659,16 @@ async function coverageReport() {
   mkdirSync(outDir, { recursive: true });
   const summary = { total };
   for (const p of Object.keys(sums)) summary[p] = sums[p];
+  // coverageReporters: jest's default is clover, json, lcov, text. matest writes json-summary always,
+  // lcov (lcov.info + lcov-report/ html), lcovonly, html and text; others are reported as skipped.
+  const reporters = (cfg && cfg.coverageReporters) || ['clover', 'json', 'lcov', 'text'];
+  const rnames = reporters.map((r) => (Array.isArray(r) ? r[0] : r));
+  const explicit = !!(cfg && cfg.coverageReporters);
   writeFileSync(join(outDir, 'coverage-summary.json'), JSON.stringify(summary));
+  if (rnames.includes('lcov') || rnames.includes('lcovonly')) writeFileSync(join(outDir, 'lcov.info'), lcovText(files, sums, root));
+  if (rnames.includes('lcov') || rnames.includes('html')) writeHtml(rnames.includes('html') && !rnames.includes('lcov') ? outDir : join(outDir, 'lcov-report'), files, sums, total, root, writeFileSync, mkdirSync);
+  const unsupported = rnames.filter((r) => !['lcov', 'lcovonly', 'html', 'text', 'text-summary', 'json-summary'].includes(r) && (explicit || !['clover', 'json'].includes(r)));
+  for (const r of unsupported) process.stderr.write(`matest: coverage reporter '${r}' is not supported yet, skipped\n`);
   process.stdout.write(JSON.stringify({ provider: mode === 'istanbul' ? 'babel' : 'v8', files: Object.keys(sums).length, total: { lines: total.lines.pct, statements: total.statements.pct, branches: total.branches.pct, functions: total.functions.pct }, thresholds_ok: fails.length === 0, threshold_failures: fails, summary_json: relative(process.cwd(), join(outDir, 'coverage-summary.json')) }) + '\n');
 }
 

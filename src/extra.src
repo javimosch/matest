@@ -102,7 +102,7 @@ func cache_key(path, suite) {
 
 func cache_load(key) {
     p := ".matest/cache/" + key + ".json"
-    fr := FileRes{"", "", "", "", 0, false, 0, 0, 0, 0, 0, 0, "", ""}
+    fr := FileRes{"", "", "", "", 0, false, 0, 0, 0, 0, 0, 0, "", "", SnapCounts{0, 0, 0, 0, 0}}
     if !file_exists(p) { return fr, false }
     raw := read_file(p)
     if !json_valid(raw) { return fr, false }

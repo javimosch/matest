@@ -86,7 +86,7 @@ func colony_run(a, c) {
     }
     timed_out := pending > 0
     // collect and merge
-    s := Summary{0, 0, 0, 0, 0, 0, 0, 0, 0}
+    s := Summary{0, 0, 0, 0, 0, 0, 0, 0, 0, SnapCounts{0, 0, 0, 0, 0}}
     frs := []FileRes{}
     tests := []TestRes{}
     ok := true

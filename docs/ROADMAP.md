@@ -104,8 +104,21 @@ all 408 test files keep jest's outcomes with every source module instrumented. O
 found that way (an arrow body on the next line after `return` hit ASI) and fixed.
 Also fixed: a v0.8.0 regression where `{ ...console }` was empty inside test files.
 
+## M10 — lcov/html reports, snapshots — **v0.11.0**
+Coverage reporters: `lcov.info` exactly as istanbul-reports 3.1's lcovonly (verified byte-identical to jest's,
+both providers, on the fixture and a real codebase's coverage-gated files), an html report (`lcov-report/`,
+matest's own layout), `coverageReporters` honoured (lcov, lcovonly, html, text, json-summary). To get the
+counts identical, two more jest details were reproduced: an automock loads the real module in a throwaway
+registry (so a later `requireActual` runs it again), and v8-to-istanbul's `sliceRange` boundary rule.
+Snapshots: jest-snapshot 29's State.match rules (write when new unless `--ci`, `-u` updates and removes
+obsolete keys, a failed or skipped test's snapshots are not obsolete, the file is rewritten re-sorted when
+keys go unchecked), serialized with jest's own pretty-format 29.7 vendored (MIT, with ansi-styles, react-is,
+natural-compare and jest's mock serializer), so `.snap` files are byte-identical to jest's; property
+matchers, hints, `toThrowErrorMatchingSnapshot`, inline snapshots (written without prettier; jest accepts them).
+`conformance/jest-snapshot.sh`; counts in the result (`summary.snapshots`) and on stderr.
+
 ## Still open
-- jest drop-in: lcov/html reporters, snapshots, jsdom, `projects`, custom transforms.
+- jest drop-in: jsdom, `projects`, clover/cobertura/json coverage reporters, custom transforms, snapshotSerializers.
 - `update` (cli-update-spec): needs a public `/version` endpoint serving `{version, download, sha256}`;
   GitHub releases alone do not provide that shape. `telemetry`: needs a collector URL. Both need a hosting decision.
 - JS: snapshots, `.only`, module mocks. PHP: mocks, per-test timeouts.

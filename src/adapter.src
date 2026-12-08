@@ -4,8 +4,8 @@
 
 func frame(e) { println("\n@@matest " + replace(json(e), "\"etype\":", "\"type\":")) }
 
-func ev_err(msg) { return Ev{"suite_error", "", "errored", "", "", 0, msg, "", 0, 0, "", "", "", ""} }
-func ev_plain(kind) { return Ev{kind, "", "", "", "", 0, "", "", 0, 0, "", "", "", ""} }
+func ev_err(msg) { return Ev{"suite_error", "", "errored", "", "", 0, msg, "", 0, 0, "", "", "", "", 0, 0, 0, 0, 0} }
+func ev_plain(kind) { return Ev{kind, "", "", "", "", 0, "", "", 0, 0, "", "", "", "", 0, 0, 0, 0, 0} }
 
 func adapter_main(lang, verb, file) {
     if lang != "mfl" && lang != "c" && lang != "js" && lang != "php" {
@@ -28,7 +28,7 @@ func adapter_main(lang, verb, file) {
         eprintln("usage: matest adapter mfl|c|js|php list|run <file>")
         exit(80)
     }
-    frame(Ev{"hello", "", "", "", "", 0, "", "", 0, 0, "matest-" + lang, matest_version(), "0.1", lang})
+    frame(Ev{"hello", "", "", "", "", 0, "", "", 0, 0, "matest-" + lang, matest_version(), "0.1", lang, 0, 0, 0, 0, 0})
     sd := env("MATEST_SCRATCH")
     if sd == "" { sd = ".matest" }
     mkdir(sd)
@@ -158,8 +158,8 @@ func js_batch(suite) {
         if curf != "" { acc = acc + line + "\n" }
     }
     for _, f := range files {
-        frame(Ev{"file_begin", f, "", "", "", 0, "", "", 0, 0, "", "", "", ""})
-        frame(Ev{"hello", "", "", "", "", 0, "", "", 0, 0, "matest-js", matest_version(), "0.1", "js"})
+        frame(Ev{"file_begin", f, "", "", "", 0, "", "", 0, 0, "", "", "", "", 0, 0, 0, 0, 0})
+        frame(Ev{"hello", "", "", "", "", 0, "", "", 0, 0, "matest-js", matest_version(), "0.1", "js", 0, 0, 0, 0, 0})
         if has(segs, f) {
             print(segs[f])
             if !contains(segs[f], "\"event\":\"summary\"") { frame(ev_err("no summary from this file's worker")) }
@@ -167,6 +167,6 @@ func js_batch(suite) {
             frame(ev_err("batch process ended before this file ran (exit " + str(code) + "): " + tail_str(err, 600)))
         }
         frame(ev_plain("done"))
-        frame(Ev{"file_end", f, "", "", "", mss[f], "", "", 0, 0, "", "", "", ""})
+        frame(Ev{"file_end", f, "", "", "", mss[f], "", "", 0, 0, "", "", "", "", 0, 0, 0, 0, 0})
     }
 }

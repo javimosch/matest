@@ -42,9 +42,16 @@ counts and every `coverageThreshold` message were identical to jest's, for both 
 (`conformance/jest-coverage.sh` replays a fixture). For istanbul numbers matest ports istanbul's instrumenter
 (the version jest 29 runs) onto a vendored acorn parser and splices counters into the source without moving
 lines; all 408 test files of that codebase still gave jest's outcomes with every module instrumented.
-It writes `coverage/coverage-summary.json` and a text table, and exits 93 when tests pass but a threshold fails.
+It writes `coverage/coverage-summary.json`, `lcov.info` (byte-identical to jest's for both providers on that
+codebase) with an html report in `coverage/lcov-report/` (matest's own layout), and a text table; it exits 93
+when tests pass but a threshold fails.
 
-**Not yet:** lcov/html reports, snapshots, jsdom, `projects`, and transforms other
+**Snapshots:** `toMatchSnapshot` (with property matchers and hints), `toThrowErrorMatchingSnapshot`, inline
+snapshots, `-u`, `--ci` and obsolete-snapshot handling follow jest 29's rules, and the `.snap` files are
+byte-identical to jest's: matest serializes with jest's own pretty-format, vendored (`conformance/jest-snapshot.sh`).
+Inline snapshots are written without prettier, indented two spaces past the calling line.
+
+**Not yet:** jsdom, `projects`, the clover/cobertura/json coverage reporters, and transforms other
 than node's own TypeScript type stripping. A project that relies on one of those keeps jest for it.
 
 ## ~10× faster than jest at equal parallelism

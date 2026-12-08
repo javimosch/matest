@@ -1,0 +1,181 @@
+// Jest Snapshot v1, https://goo.gl/fbAQLP
+
+exports[`each 1 1`] = `
+{
+  "n": 1,
+}
+`;
+
+exports[`each 2 1`] = `
+{
+  "n": 2,
+}
+`;
+
+exports[`each 10 1`] = `
+{
+  "n": 10,
+}
+`;
+
+exports[`values hints and repeats 1`] = `3`;
+
+exports[`values hints and repeats 2`] = `4`;
+
+exports[`values hints and repeats: first 1`] = `1`;
+
+exports[`values hints and repeats: first 2`] = `2`;
+
+exports[`values matchers and mocks 1`] = `
+{
+  "at": Anything,
+  "id": Any<Number>,
+  "m": StringMatching /y\\+/,
+  "n": NumberCloseTo 1.5 (1 digit),
+  "o": ObjectContaining {
+    "k": 1,
+  },
+  "s": StringContaining "x",
+  "tags": ArrayContaining [
+    "a",
+  ],
+}
+`;
+
+exports[`values matchers and mocks 2`] = `[MockFunction]`;
+
+exports[`values matchers and mocks 3`] = `
+[MockFunction] {
+  "calls": [
+    [
+      3,
+    ],
+  ],
+  "results": [
+    {
+      "type": "return",
+      "value": 6,
+    },
+  ],
+}
+`;
+
+exports[`values matchers and mocks 4`] = `[MockFunction named]`;
+
+exports[`values primitives 1`] = `"a "quoted" \`tick\` \${x} \\ back"`;
+
+exports[`values primitives 2`] = `42`;
+
+exports[`values primitives 3`] = `-0`;
+
+exports[`values primitives 4`] = `NaN`;
+
+exports[`values primitives 5`] = `10n`;
+
+exports[`values primitives 6`] = `undefined`;
+
+exports[`values primitives 7`] = `null`;
+
+exports[`values primitives 8`] = `true`;
+
+exports[`values primitives 9`] = `Symbol(s)`;
+
+exports[`values primitives 10`] = `
+"line1
+line2"
+`;
+
+exports[`values property matchers 1`] = `
+{
+  "createdAt": Any<Date>,
+  "id": Any<Number>,
+  "name": "n",
+}
+`;
+
+exports[`values structures 1`] = `
+{
+  "a": [
+    1,
+    {
+      "c": "x",
+    },
+  ],
+  "b": 2,
+  "e": [],
+  "u": undefined,
+  "z": {},
+}
+`;
+
+exports[`values structures 2`] = `
+Map {
+  "k" => {
+    "v": 1,
+  },
+  {
+    "o": 1,
+  } => "obj",
+}
+`;
+
+exports[`values structures 3`] = `
+Set {
+  1,
+  "two",
+  [
+    3,
+  ],
+}
+`;
+
+exports[`values structures 4`] = `2020-01-02T03:04:05.000Z`;
+
+exports[`values structures 5`] = `/a\\\\\\.b\\+/gi`;
+
+exports[`values structures 6`] = `[TypeError: boom]`;
+
+exports[`values structures 7`] = `[Function]`;
+
+exports[`values structures 8`] = `[Function]`;
+
+exports[`values structures 9`] = `
+Point {
+  "x": 1,
+  "y": 2,
+}
+`;
+
+exports[`values structures 10`] = `{}`;
+
+exports[`values structures 11`] = `
+Uint8Array [
+  1,
+  2,
+]
+`;
+
+exports[`values structures 12`] = `
+{
+  "name": "c",
+  "self": [Circular],
+}
+`;
+
+exports[`values structures 13`] = `
+{
+  "s": "v",
+  Symbol(k): 1,
+}
+`;
+
+exports[`values structures 14`] = `
+[
+  undefined,
+  null,
+  ,
+  3,
+]
+`;
+
+exports[`values throws 1`] = `"kaboom"`;

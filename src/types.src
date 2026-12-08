@@ -3,12 +3,13 @@
 type Suite struct { name string  lang string  tests []string  srcs []string  env map[string]string  adapter string  cflags string  ldflags string  cache string  inputs []string  warm string }
 type Config struct { version string  suites []Suite  timeout_ms int  jobs int }
 
-type Ev struct { event string  name string  status string  expected string  actual string  ms int  message string  location string  passed int  failed int  adapter string  adapter_version string  protocol string  lang string }
+type Ev struct { event string  name string  status string  expected string  actual string  ms int  message string  location string  passed int  failed int  adapter string  adapter_version string  protocol string  lang string  added int  updated int  unmatched int  removed int  obsolete int }
 
 type TErr struct { message string  expected string  actual string  location string  etype string }
 type TestRes struct { id string  file string  name string  status string  ms int  error TErr  repro string }
-type FileRes struct { path string  lang string  suite string  status string  ms int  cached bool  tests int  passed int  failed int  errored int  skipped int  matched int  stdout string  stderr string }
-type Summary struct { files int  tests int  passed int  failed int  errored int  skipped int  todo int  cached int  ms int }
+type SnapCounts struct { written int  updated int  failed int  removed int  obsolete int }
+type FileRes struct { path string  lang string  suite string  status string  ms int  cached bool  tests int  passed int  failed int  errored int  skipped int  matched int  stdout string  stderr string  snapshots SnapCounts }
+type Summary struct { files int  tests int  passed int  failed int  errored int  skipped int  todo int  cached int  ms int  snapshots SnapCounts }
 type Result struct { ok bool  version string  tool string  run_id string  seed int  executor string  summary Summary  files []FileRes  tests []TestRes }
 
 type ErrBody struct { code int  etype string  message string  recoverable bool  suggestions []string }

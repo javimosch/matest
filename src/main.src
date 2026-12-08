@@ -1,6 +1,6 @@
 // matest — language-agnostic, agent-first test orchestrator. See docs/ and PROTOCOL.md.
 
-func matest_version() { return "0.10.0" }
+func matest_version() { return "0.11.0" }
 
 func fix(s) { return replace(s, "\"etype\":", "\"type\":") }
 
@@ -120,9 +120,13 @@ func jest_args(r) {
         } else if k == "--coverageProvider" {
             o = append(o, "--coverage-provider")
             o = append(o, v)
+        } else if k == "-u" || k == "--updateSnapshot" {
+            o = append(o, "--update-snapshots")
+        } else if k == "--ci" {
+            if v == "false" { o = append(o, "--no-ci") } else { o = append(o, "--ci") }
         } else if k == "--passWithNoTests" {
             o = append(o, "--pass-with-no-tests")
-        } else if k == "--json" || k == "--ci" || k == "--forceExit" || k == "--detectOpenHandles" || k == "--verbose" || k == "--silent" || k == "--colors" || k == "--no-colors" || k == "--runTestsByPath" || k == "--watchAll" || k == "--no-watchman" || k == "--no-cache" || k == "--useStderr" || k == "--logHeapUsage" || k == "--errorOnDeprecated" || k == "--expand" {
+        } else if k == "--json" || k == "--forceExit" || k == "--detectOpenHandles" || k == "--verbose" || k == "--silent" || k == "--colors" || k == "--no-colors" || k == "--runTestsByPath" || k == "--watchAll" || k == "--no-watchman" || k == "--no-cache" || k == "--useStderr" || k == "--logHeapUsage" || k == "--errorOnDeprecated" || k == "--expand" {
             i = i + 1
             continue
         } else if has_prefix(x, "-") {
@@ -215,7 +219,7 @@ func cmd_list(a) {
     out := []FileRes{}
     i := 0
     while i < len(files) {
-        out = append(out, FileRes{files[i], suites[i].lang, suites[i].name, "", 0, false, 0, 0, 0, 0, 0, 0, "", ""})
+        out = append(out, FileRes{files[i], suites[i].lang, suites[i].name, "", 0, false, 0, 0, 0, 0, 0, 0, "", "", SnapCounts{0, 0, 0, 0, 0}})
         i = i + 1
     }
     println("{\"ok\":true,\"version\":\"0.1\",\"files\":" + json(out) + "}")
@@ -223,6 +227,16 @@ func cmd_list(a) {
 
 func cmd_run(a) {
     c := load_config(a)
+    k0 := 0
+    while k0 < len(c.suites) {
+        if c.suites[k0].lang == "js" && (has_flag(a, "--update-snapshots") || has_flag(a, "--ci") || has_flag(a, "--no-ci")) {
+            if len(keys(c.suites[k0].env)) == 0 { c.suites[k0].env = make(map[string]string) }
+            if has_flag(a, "--update-snapshots") { c.suites[k0].env["MATEST_SNAPSHOT_UPDATE"] = "all" }
+            if has_flag(a, "--ci") { c.suites[k0].env["MATEST_CI"] = "1" }
+            if has_flag(a, "--no-ci") { c.suites[k0].env["MATEST_CI"] = "0" }
+        }
+        k0 = k0 + 1
+    }
     cov := has_flag(a, "--coverage")
     sdir := env("MATEST_SCRATCH")
     if sdir == "" { sdir = ".matest" }
@@ -268,12 +282,12 @@ func cmd_run(a) {
     }
     if len(files) == 0 && sh != "" {
         // an empty shard is a normal outcome of hashing, not "nothing matched"
-        println(fix(json(Result{true, "0.1", "matest", "r_empty_shard", 0, "local", Summary{0, 0, 0, 0, 0, 0, 0, 0, 0}, []FileRes{}, []TestRes{}})))
+        println(fix(json(Result{true, "0.1", "matest", "r_empty_shard", 0, "local", Summary{0, 0, 0, 0, 0, 0, 0, 0, 0, SnapCounts{0, 0, 0, 0, 0}}, []FileRes{}, []TestRes{}})))
         eprintln("matest: shard " + sh + " holds no files")
         return
     }
     if len(files) == 0 && has_flag(a, "--pass-with-no-tests") {
-        println(fix(json(Result{true, "0.1", "matest", "r_no_tests", 0, ex, Summary{0, 0, 0, 0, 0, 0, 0, 0, 0}, []FileRes{}, []TestRes{}})))
+        println(fix(json(Result{true, "0.1", "matest", "r_no_tests", 0, ex, Summary{0, 0, 0, 0, 0, 0, 0, 0, 0, SnapCounts{0, 0, 0, 0, 0}}, []FileRes{}, []TestRes{}})))
         eprintln("matest: no test files matched (--pass-with-no-tests)")
         return
     }
@@ -369,7 +383,7 @@ func cmd_run(a) {
         }
         n = n + 1
     }
-    s := Summary{len(files), 0, 0, 0, 0, 0, 0, 0, 0}
+    s := Summary{len(files), 0, 0, 0, 0, 0, 0, 0, 0, SnapCounts{0, 0, 0, 0, 0}}
     frs := []FileRes{}
     tests := []TestRes{}
     matched := 0
@@ -382,6 +396,11 @@ func cmd_run(a) {
         s.errored = s.errored + o.fr.errored
         s.skipped = s.skipped + o.fr.skipped
         if o.fr.cached { s.cached = s.cached + o.fr.tests }
+        s.snapshots.written = s.snapshots.written + o.fr.snapshots.written
+        s.snapshots.updated = s.snapshots.updated + o.fr.snapshots.updated
+        s.snapshots.failed = s.snapshots.failed + o.fr.snapshots.failed
+        s.snapshots.removed = s.snapshots.removed + o.fr.snapshots.removed
+        s.snapshots.obsolete = s.snapshots.obsolete + o.fr.snapshots.obsolete
         matched = matched + o.fr.matched
     }
     s.ms = now_ms() - t0
@@ -404,6 +423,10 @@ func cmd_run(a) {
             eprintln("FAIL " + t.file + " :: " + t.name + " -- " + t.error.message)
             eprintln("     repro: " + t.repro)
         }
+    }
+    sn := s.snapshots
+    if sn.written + sn.updated + sn.failed + sn.removed + sn.obsolete > 0 {
+        eprintln("matest: snapshots: " + str(sn.written) + " written, " + str(sn.updated) + " updated, " + str(sn.failed) + " failed, " + str(sn.removed) + " removed, " + str(sn.obsolete) + " obsolete")
     }
     eprintln("matest: " + str(s.passed) + " passed, " + str(s.failed) + " failed, " + str(s.errored) + " errored, " + str(s.skipped) + " skipped in " + str(s.ms) + " ms")
     if !ok { exit(90) }

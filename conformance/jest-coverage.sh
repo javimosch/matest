@@ -17,6 +17,8 @@ bad = [(k, m) for k in a for m in ('lines', 'statements', 'branches', 'functions
 if sorted(a) != sorted(b) or bad: print('FAIL %s coverage differs:' % p, sorted(set(a) ^ set(b)), bad); sys.exit(1)
 print('%s: %d files identical to jest --coverageProvider=%s' % (p, len(a) - 1, p))
 PY
+  if diff expected-lcov-$P.info .matest/coverage-$P/lcov.info >/dev/null; then echo "$P: lcov.info byte-identical"; else echo "FAIL $P lcov.info differs"; diff expected-lcov-$P.info .matest/coverage-$P/lcov.info | head; exit 1; fi
+  [ -s .matest/coverage-$P/lcov-report/index.html ] || { echo "FAIL $P: no html report"; exit 1; }
   grep -o 'Jest: .*' .matest/c.err | sort > .matest/th.txt
   if diff expected-coverage-thresholds-$P.txt .matest/th.txt >/dev/null; then echo "$P: $(wc -l < .matest/th.txt | tr -d ' ') threshold messages identical"; else echo "FAIL $P threshold messages differ"; diff expected-coverage-thresholds-$P.txt .matest/th.txt; exit 1; fi
 done

@@ -70,7 +70,7 @@ footer{margin:64px 0 40px;padding-top:18px;border-top:1px solid var(--line);colo
   <img src="icon.svg" alt="matest icon: three test results, two passing, one failing">
   <h1>matest</h1>
   <p class="tag">One test runner for every language an agent touches. MFL, C, JavaScript and PHP through one protocol, one JSON verdict, and a runnable repro for every failure.</p>
-  <span class="status">v0.10.0 · experimental · MIT · Linux x86-64</span>
+  <span class="status">v0.11.0 · experimental · MIT · Linux x86-64</span>
   <div class="btns">
     <a class="btn p" href="https://github.com/javimosch/matest/releases/latest">Download</a>
     <a class="btn" href="https://github.com/javimosch/matest">Source</a>
@@ -85,7 +85,7 @@ footer{margin:64px 0 40px;padding-top:18px;border-top:1px solid var(--line);colo
 </header>
 
 <h2>A drop-in for jest</h2>
-<p>In a jest project, replace <code>jest</code> with <code>matest jest</code> in package.json. matest reads the jest config and common flags; <code>jest.mock</code>, <code>__mocks__</code>, fake timers and the full <code>expect</code> API behave as in jest 29. Checked on a private production codebase: 408 test files, 9,412 tests, the same outcome for every test under jest 29.7 and matest. Coverage: <code>matest jest --coverage</code> reports the same numbers and threshold messages as jest, with its default babel/istanbul provider or with v8. Not yet: lcov/html reports, snapshots, jsdom, <code>projects</code>.</p>
+<p>In a jest project, replace <code>jest</code> with <code>matest jest</code> in package.json. matest reads the jest config and common flags; <code>jest.mock</code>, <code>__mocks__</code>, fake timers and the full <code>expect</code> API behave as in jest 29. Checked on a private production codebase: 408 test files, 9,412 tests, the same outcome for every test under jest 29.7 and matest. Coverage: <code>matest jest --coverage</code> reports the same numbers and threshold messages as jest, with its default babel/istanbul provider or with v8. Snapshots and lcov.info are byte-identical to jest's. Not yet: jsdom, <code>projects</code>.</p>
 <h2 id="bench">Benchmark</h2>
 <p>v0.8.0, run 2026-12-08 on a shared 10-core Linux VM (one run): matest 352 ms, jest 3,521 ms (4 workers), jest default 5,843 ms, vitest 18,681 ms. The table below is the earlier v0.7.0 run on a different shared 8-core Linux container. 200 files, each with 10 trivial tests (<code>expect(add(j, j)).toBe(2*j)</code>). Median of 3 runs of the whole command.</p>
 <table>
@@ -129,7 +129,7 @@ matest: 3 passed, 2 failed, 1 errored, 0 skipped in 137 ms
 
 <h2>Install</h2>
 <div class="term"><span class="c"># static Linux x86-64 binary; MFL tests also need machin, C tests cc, JS tests node, PHP tests php</span>
-curl -fsSL -o matest https://github.com/javimosch/matest/releases/download/v0.10.0/matest-v0.10.0-linux-amd64
+curl -fsSL -o matest https://github.com/javimosch/matest/releases/download/v0.11.0/matest-v0.11.0-linux-amd64
 chmod +x matest && ./matest guide</div>
 
 <h2>Limits</h2>

@@ -40,7 +40,7 @@ func run_file(path, suite, seed, tmo, self, filt, ex, stage, wid) {
 
 // parse_out turns one file's framed adapter output into its results.
 func parse_out(path, suite, seed, filt, ex, code, out, err, ms) {
-    fr := FileRes{path, suite.lang, suite.name, "passed", 0, false, 0, 0, 0, 0, 0, 0, "", ""}
+    fr := FileRes{path, suite.lang, suite.name, "passed", 0, false, 0, 0, 0, 0, 0, 0, "", "", SnapCounts{0, 0, 0, 0, 0}}
     tests := []TestRes{}
     seen := make(map[string]int)
     helloed := false
@@ -84,6 +84,13 @@ func parse_out(path, suite, seed, filt, ex, code, out, err, ms) {
         if e.event == "suite_error" {
             fr.errored = fr.errored + 1
             tests = append(tests, bad_test(path, seed, ex, "suite_error", e.message))
+        }
+        if e.event == "snapshot" {
+            fr.snapshots.written = fr.snapshots.written + e.added
+            fr.snapshots.updated = fr.snapshots.updated + e.updated
+            fr.snapshots.failed = fr.snapshots.failed + e.unmatched
+            fr.snapshots.removed = fr.snapshots.removed + e.removed
+            fr.snapshots.obsolete = fr.snapshots.obsolete + e.obsolete
         }
         if e.event == "done" { done = true }
     }

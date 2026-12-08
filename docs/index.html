@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>matest: one test runner for every language an agent touches</title>
+<meta name="description" content="Language-agnostic, agent-first test orchestrator written in machin. On 200 trivial JS test files at 4 workers: 85 ms vs jest's 1,385 ms. Experimental.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="matest: ~16× faster than jest at equal parallelism">
+<meta property="og:description" content="A language-agnostic, agent-first test runner (MFL, C, JS, PHP). 85 ms vs jest 1,385 ms on 200 trivial JS files, 4 workers. Experimental; caveats on the page.">
+<meta property="og:url" content="https://javimosch.github.io/matest/">
+<meta property="og:image" content="https://javimosch.github.io/matest/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+:root{--bg:#f8fafc;--fg:#0f172a;--mut:#475569;--card:#ffffff;--line:#e2e8f0;--acc:#059669;--accs:#d1fae5;--red:#dc2626;--term:#0f172a;--termfg:#e2e8f0}
+@media (prefers-color-scheme:dark){:root{--bg:#0b1120;--fg:#e2e8f0;--mut:#94a3b8;--card:#111827;--line:#1f2937;--acc:#34d399;--accs:#064e3b;--red:#f87171;--term:#020617;--termfg:#e2e8f0}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+a{color:var(--acc)}
+.wrap{max-width:980px;margin:0 auto;padding:0 20px}
+nav{display:flex;align-items:center;gap:18px;padding:16px 0;border-bottom:1px solid var(--line)}
+nav .brand{display:flex;align-items:center;gap:10px;font-weight:700;color:var(--fg);text-decoration:none;margin-right:auto}
+nav a{text-decoration:none;font-size:15px}
+.hero{padding:56px 0 24px;text-align:center}
+.hero img{width:96px;height:96px}
+h1{font-size:44px;margin:12px 0 6px;letter-spacing:-.02em}
+.tag{color:var(--mut);font-size:19px;margin:0 auto;max-width:640px}
+.status{display:inline-block;margin-top:14px;font-size:13px;padding:4px 10px;border-radius:999px;border:1px solid var(--line);color:var(--mut)}
+.btns{margin-top:22px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.btn{padding:10px 18px;border-radius:10px;border:1px solid var(--line);text-decoration:none;color:var(--fg);background:var(--card);font-weight:600}
+.btn.p{background:var(--acc);border-color:var(--acc);color:#fff}
+@media (prefers-color-scheme:dark){.btn.p{color:#022c22}}
+.claim{margin:34px auto 0;max-width:760px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:26px}
+.claim .nums{display:flex;gap:18px;justify-content:center;align-items:baseline;flex-wrap:wrap}
+.claim .big{font-size:46px;font-weight:800;color:var(--acc);letter-spacing:-.02em}
+.claim .vs{color:var(--mut)}
+.claim .other{font-size:30px;font-weight:700;color:var(--mut)}
+.claim p{margin:8px 0 0;text-align:center}
+.claim .fine{font-size:14px;color:var(--mut)}
+h2{font-size:26px;margin:56px 0 14px;letter-spacing:-.01em}
+table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;font-size:15px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line)}
+th{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut)}
+td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+tr.win td{background:var(--accs)}
+.term{white-space:pre;background:var(--term);color:var(--termfg);border-radius:12px;padding:16px 18px;overflow:auto;font:13.5px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace}
+.term .c{color:#64748b}.term .g{color:#34d399}.term .r{color:#f87171}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+.card h3{margin:0 0 6px;font-size:16px}
+.card p{margin:0;color:var(--mut);font-size:14.5px}
+ul.lim li{margin:6px 0}
+code{font:14px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:1px 5px}
+footer{margin:64px 0 40px;padding-top:18px;border-top:1px solid var(--line);color:var(--mut);font-size:14px}
+@media (max-width:560px){h1{font-size:34px}.claim .big{font-size:36px}.claim .other{font-size:24px}nav a.hide{display:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav>
+  <a class="brand" href="./"><img src="icon.svg" width="28" height="28" alt="">matest</a>
+  <a href="#bench">Benchmark</a>
+  <a class="hide" href="https://github.com/javimosch/matest/blob/master/PROTOCOL.md">Protocol</a>
+  <a href="https://github.com/javimosch/matest">GitHub</a>
+</nav>
+
+<header class="hero">
+  <img src="icon.svg" alt="matest icon: three test results, two passing, one failing">
+  <h1>matest</h1>
+  <p class="tag">One test runner for every language an agent touches. MFL, C, JavaScript and PHP through one protocol, one JSON verdict, and a runnable repro for every failure.</p>
+  <span class="status">v0.7.0 · experimental · MIT · Linux x86-64</span>
+  <div class="btns">
+    <a class="btn p" href="https://github.com/javimosch/matest/releases/latest">Download</a>
+    <a class="btn" href="https://github.com/javimosch/matest">Source</a>
+    <a class="btn" href="#bench">Benchmark</a>
+  </div>
+
+  <div class="claim">
+    <div class="nums"><span class="big">85 ms</span><span class="vs">vs</span><span class="other">jest 1,385 ms</span></div>
+    <p><strong>About 16× faster than jest, and about 46× faster than vitest (3,927 ms)</strong>, on 200 JavaScript test files at equal parallelism (4 workers).</p>
+    <p class="fine">Trivial tests, so per-file overhead dominates; matest supports fewer jest features. Full numbers and caveats below.</p>
+  </div>
+</header>
+
+<h2 id="bench">Benchmark</h2>
+<p>Run 2026-12-08 on a shared 8-core Linux container. 200 files, each with 10 trivial tests (<code>expect(add(j, j)).toBe(2*j)</code>). Median of 3 runs of the whole command.</p>
+<table>
+  <tr><th>Runner</th><th>Workers</th><th style="text-align:right">Median</th></tr>
+  <tr class="win"><td><strong>matest</strong>, JS warm mode</td><td>4</td><td class="n"><strong>85 ms</strong></td></tr>
+  <tr><td>jest 30.5.2</td><td>4</td><td class="n">1,385 ms</td></tr>
+  <tr><td>jest 30.5.2, babel transform off</td><td>4</td><td class="n">1,539 ms</td></tr>
+  <tr><td>matest, one node process per file</td><td>4</td><td class="n">1,646 ms</td></tr>
+  <tr><td>jest 30.5.2</td><td>default</td><td class="n">1,284 ms</td></tr>
+  <tr><td>vitest 5.1.2</td><td>default</td><td class="n">3,927 ms</td></tr>
+</table>
+<p><strong>How:</strong> in warm mode, each job keeps one node process alive and runs every test file in a fresh <code>vm</code> context, which is jest's own isolation model. The <code>require</code> cache is cleared between files, and files using ESM <code>import</code> run in a worker thread. Before this, matest started a new node for every file, which was 25% slower than jest.</p>
+<p><strong>Checked:</strong> all 2,000 tests ran. A test broken on purpose was caught with its location. Turning off jest's babel transform did not make jest faster.</p>
+<p><strong>What it does not prove:</strong></p>
+<ul class="lim">
+  <li>These are trivial tests, so the win comes from removing per-file startup. When tests do real work, the ratio shrinks toward the work itself.</li>
+  <li>matest's JS core has no transforms (no TypeScript or JSX unless node strips them), no module mocking, no fake timers, no jsdom, no snapshots and no <code>.only</code>. Part of jest's per-file cost pays for those.</li>
+  <li>Isolation is slightly weaker than jest's: modules loaded with <code>require</code> run in the main context. <code>--no-warm</code> or <code>--executor cell</code> gives a fresh process per file.</li>
+  <li>One run on a shared host. Reproduce it with <code>bench/</code> in the repo, as described in <a href="https://github.com/javimosch/matest/blob/master/docs/BENCH.md">BENCH.md</a>.</li>
+</ul>
+
+<h2>What an agent sees</h2>
+<div class="term"><span class="c">$ matest run --human</span>
+<span class="r">failed</span>  tests/calc_test.c  (4 tests, 46 ms)
+<span class="r">failed</span>  tests/crash_test.c  (1 tests, 137 ms)
+<span class="r">FAIL</span> tests/calc_test.c :: adds_wrong -- expected add(1, 2) == 4
+     repro: matest run 'tests/calc_test.c' --filter t_d48958e4 --seed 6884 --executor local
+<span class="r">FAIL</span> tests/crash_test.c :: &lt;file&gt; -- no summary (exit 139): the monitored command dumped core
+matest: 3 passed, 2 failed, 1 errored, 0 skipped in 137 ms
+<span class="c">$ echo $?</span>
+90
+<span class="c"># stdout carries one JSON verdict: {"ok":false,"summary":{...},"tests":[{"id","error","repro"}]}</span></div>
+
+<h2>What it does</h2>
+<div class="cards">
+  <div class="card"><h3>Four languages, one protocol</h3><p>Built-in adapters for MFL, C, JavaScript and PHP. An adapter is a small program that prints <code>@@matest</code> JSON frames.</p></div>
+  <div class="card"><h3>Agent-first output</h3><p>stdout is data, stderr is context. Exit 90 means tests failed and 92 means nothing matched; it never reports an empty run as green. Every failure carries a repro command.</p></div>
+  <div class="card"><h3>Three executors</h3><p><code>local</code>; <code>cell</code>, one rootless jail per file at about 3 ms each; <code>colony</code>, one cluster job per shard.</p></div>
+  <div class="card"><h3>Cache, shards, watch</h3><p>Opt-in content-hash cache: 200 files confirmed unchanged in 158 ms. Stable <code>--shard i/n</code>. A foreground <code>watch</code>.</p></div>
+</div>
+
+<h2>Install</h2>
+<div class="term"><span class="c"># static Linux x86-64 binary; MFL tests also need machin, C tests cc, JS tests node, PHP tests php</span>
+curl -fsSL -o matest https://github.com/javimosch/matest/releases/download/v0.7.0/matest-v0.7.0-linux-amd64
+chmod +x matest && ./matest guide</div>
+
+<h2>Limits</h2>
+<ul class="lim">
+  <li>Experimental: built in a day (2026-12-08). Only grange's test suites and matest's own conformance suite (83 checks) have exercised it.</li>
+  <li>cell is the isolation boundary, and it makes no claim of resisting a hostile test.</li>
+  <li>The colony executor needs the repo at the same path on every node, and it has only been run on a single node.</li>
+  <li>No <code>update</code> or <code>telemetry</code> commands yet.</li>
+</ul>
+
+<footer>matest is written in <a href="https://github.com/javimosch/machin">machin</a> (MFL). MIT license. <a href="https://github.com/javimosch/matest/blob/master/docs/VISION.md">Vision</a> · <a href="https://github.com/javimosch/matest/blob/master/docs/ROADMAP.md">Roadmap</a> · <a href="https://github.com/javimosch/matest/blob/master/PROTOCOL.md">Protocol</a></footer>
+</div>
+</body>
+</html>

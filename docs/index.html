@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>matest: one test runner for every language an agent touches</title>
-<meta name="description" content="Language-agnostic, agent-first test orchestrator written in machin. On 200 trivial JS test files at 4 workers: 352 ms vs jest's 3,521 ms. Jest drop-in. Experimental.">
+<meta name="description" content="Language-agnostic, agent-first test orchestrator written in machin. Drop-in for jest and vitest. On project-shaped corpora: 3.3× faster than jest 29.7, 8.4× faster than vitest 4.1, same test results. Experimental.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta property="og:type" content="website">
-<meta property="og:title" content="matest: ~10× faster than jest at equal parallelism">
-<meta property="og:description" content="A language-agnostic, agent-first test runner (MFL, C, JS, PHP). 352 ms vs jest 3,521 ms on 200 trivial JS files, 4 workers. Drop-in for jest. Experimental; caveats on the page.">
+<meta property="og:title" content="matest: a drop-in for jest and vitest, 3–8× faster">
+<meta property="og:description" content="A language-agnostic, agent-first test runner (MFL, C, JS, PHP). Same per-test outcomes as jest and vitest on real codebases; 3.3× faster than jest and 8.4× faster than vitest on project-shaped corpora. Experimental; caveats on the page.">
 <meta property="og:url" content="https://javimosch.github.io/matest/">
 <meta property="og:image" content="https://javimosch.github.io/matest/og.png">
 <meta name="twitter:card" content="summary_large_image">
@@ -70,7 +70,7 @@ footer{margin:64px 0 40px;padding-top:18px;border-top:1px solid var(--line);colo
   <img src="icon.svg" alt="matest icon: three test results, two passing, one failing">
   <h1>matest</h1>
   <p class="tag">One test runner for every language an agent touches. MFL, C, JavaScript and PHP through one protocol, one JSON verdict, and a runnable repro for every failure.</p>
-  <span class="status">v0.14.0 · experimental · MIT · Linux x86-64</span>
+  <span class="status">v0.15.0 · experimental · MIT · Linux x86-64</span>
   <div class="btns">
     <a class="btn p" href="https://github.com/javimosch/matest/releases/latest">Download</a>
     <a class="btn" href="https://github.com/javimosch/matest">Source</a>
@@ -78,9 +78,9 @@ footer{margin:64px 0 40px;padding-top:18px;border-top:1px solid var(--line);colo
   </div>
 
   <div class="claim">
-    <div class="nums"><span class="big">352 ms</span><span class="vs">vs</span><span class="other">jest 3,521 ms</span></div>
-    <p><strong>About 10× faster than jest, and about 53× faster than vitest (18,681 ms)</strong>, on 200 JavaScript test files at equal parallelism (4 workers).</p>
-    <p class="fine">Trivial tests, so per-file overhead dominates; matest supports fewer jest features. Full numbers and caveats below.</p>
+    <div class="nums"><span class="big">998 ms</span><span class="vs">vs</span><span class="other">vitest 8,415 ms</span></div>
+    <p><strong>8.4× faster than vitest 4.1, and 3.3× faster than jest 29.7 (642 ms vs 2,088 ms)</strong>, on 200-file corpora shaped like real projects (vi.mock / jest.mock, module chains, TypeScript, happy-dom), at equal parallelism (4 workers), with the same tests passing.</p>
+    <p class="fine">Synthetic corpora on a shared VM, one run (median of 3); suites whose time goes into the tests themselves gain less. Method and reproduction in BENCH.md.</p>
   </div>
 </header>
 
@@ -129,7 +129,7 @@ matest: 3 passed, 2 failed, 1 errored, 0 skipped in 137 ms
 
 <h2>Install</h2>
 <div class="term"><span class="c"># static Linux x86-64 binary; MFL tests also need machin, C tests cc, JS tests node, PHP tests php</span>
-curl -fsSL -o matest https://github.com/javimosch/matest/releases/download/v0.14.0/matest-v0.14.0-linux-amd64
+curl -fsSL -o matest https://github.com/javimosch/matest/releases/download/v0.15.0/matest-v0.15.0-linux-amd64
 chmod +x matest && ./matest guide</div>
 
 <h2>Limits</h2>

@@ -4,6 +4,7 @@ func help_json() {
     return "{\"version\":\"" + matest_version() + "\",\"output\":\"json\",\"commands\":{" +
         "\"run\":{\"args\":[\"[paths...]\"],\"flags\":[\"--filter <id|glob>\",\"--seed <n>\",\"--jobs <n>\",\"--timeout-ms <n>\",\"--config <file>\",\"--executor local|cell|colony\",\"--human\",\"--stream\",\"--shard i/n\",\"--no-warm\",\"--cache\",\"--shards <n>\",\"--deadline-ms <n>\",\"--coverage\",\"--coverage-dir <dir>\",\"--coverage-provider v8|babel\",\"--pass-with-no-tests\",\"--update-snapshots\",\"--ci\",\"--no-ci\"],\"auth\":false}," +
         "\"jest\":{\"args\":[\"[path patterns...]\"],\"flags\":[\"-i|--runInBand\",\"-t|--testNamePattern <s>\",\"-w|--maxWorkers <n>\",\"-c|--config <jest config>\",\"--testPathPattern <s>\",\"--testTimeout <ms>\",\"-u|--updateSnapshot\",\"--ci[=false]\",\"--coverageProvider v8|babel\",\"--coverageReporters <name> (repeatable)\",\"--coverage\",\"--coverageDirectory <dir>\",\"--passWithNoTests\",\"--seed <n>\"],\"auth\":false}," +
+        "\"vitest\":{\"args\":[\"[run] [path filters...]\"],\"flags\":[\"-t|--testNamePattern <s>\",\"-c|--config <vitest/vite config>\",\"--maxWorkers <n>\",\"--testTimeout <ms>\",\"-u|--update\",\"--passWithNoTests\"],\"auth\":false}," +
         "\"list\":{\"args\":[\"[paths...]\"],\"flags\":[\"--config <file>\"],\"auth\":false}," +
         "\"why\":{\"args\":[\"<test-id>\"],\"flags\":[],\"auth\":false}," +
         "\"feedback\":{\"args\":[\"<message>\"],\"flags\":[\"--kind bug|idea|praise|note\",\"--context <text>\"],\"auth\":false}," +

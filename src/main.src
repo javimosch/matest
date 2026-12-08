@@ -1,6 +1,6 @@
 // matest — language-agnostic, agent-first test orchestrator. See docs/ and PROTOCOL.md.
 
-func matest_version() { return "0.14.1" }
+func matest_version() { return "0.15.0" }
 
 func fix(s) { return replace(s, "\"etype\":", "\"type\":") }
 
@@ -28,7 +28,7 @@ func has_flag(a, name) {
 func positionals(a) {
     out := []string{}
     valued := make(map[string]bool)
-    for _, k := range []string{"--filter", "--seed", "--jobs", "--timeout-ms", "--config", "--executor", "--kind", "--context", "--shard", "--shards", "--deadline-ms", "--interval-ms", "--max-runs", "--jest-config", "--coverage-dir", "--coverage-provider", "--coverage-reporter"} { valued[k] = true }
+    for _, k := range []string{"--filter", "--seed", "--jobs", "--timeout-ms", "--config", "--executor", "--kind", "--context", "--shard", "--shards", "--deadline-ms", "--interval-ms", "--max-runs", "--jest-config", "--coverage-dir", "--coverage-provider", "--coverage-reporter", "--vitest-config"} { valued[k] = true }
     i := 1
     while i < len(a) {
         x := a[i]
@@ -153,6 +153,82 @@ func jest_args(r) {
     return o
 }
 
+// vitest_args: `matest vitest [vitest flags]` is the drop-in for `vitest run ...`. `run` is implied (no watch).
+func vitest_args(r) {
+    o := []string{"run", "--human", "--vitest"}
+    i := 1
+    while i < len(r) {
+        x := r[i]
+        k := x
+        v := ""
+        has_v := false
+        if has_prefix(x, "--") && contains(x, "=") {
+            p := split(x, "=")
+            k = p[0]
+            v = substr(x, len(k) + 1, len(x))
+            has_v = true
+        }
+        takes := k == "-t" || k == "--testNamePattern" || k == "-c" || k == "--config" || k == "--maxWorkers" || k == "--testTimeout" || k == "--reporter" || k == "--outputFile" || k == "--pool" || k == "--environment" || k == "--root" || k == "--dir"
+        if takes && !has_v && i + 1 < len(r) {
+            v = r[i + 1]
+            i = i + 1
+        }
+        if x == "run" || x == "watch" || x == "dev" {
+            if x != "run" { eprintln("matest: vitest " + x + " is not supported; running once") }
+        } else if k == "-t" || k == "--testNamePattern" {
+            o = append(o, "--filter")
+            o = append(o, "*" + v + "*")
+        } else if k == "-c" || k == "--config" {
+            o = append(o, "--vitest-config")
+            o = append(o, v)
+        } else if k == "--maxWorkers" {
+            if parse_int(v) > 0 {
+                o = append(o, "--jobs")
+                o = append(o, v)
+            }
+        } else if k == "--testTimeout" {
+            o = append(o, "--timeout-ms")
+            o = append(o, v)
+        } else if k == "-u" || k == "--update" {
+            o = append(o, "--update-snapshots")
+        } else if k == "--passWithNoTests" {
+            o = append(o, "--pass-with-no-tests")
+        } else if k == "--reporter" || k == "--outputFile" || k == "--pool" || k == "--run" || k == "--no-watch" || k == "--silent" || k == "--globals" || k == "--no-color" || k == "--no-isolate" || k == "--isolate" {
+            i = i + 1
+            continue
+        } else if has_prefix(x, "-") {
+            eprintln("matest: vitest flag not supported, ignored: " + x)
+        } else {
+            o = append(o, x)
+        }
+        i = i + 1
+    }
+    return o
+}
+
+// vitest_config: the vitest/vite config read through the project's own vite; one js suite run by
+// matest's vitest runner (MATEST_VITEST).
+func vitest_config(cfile) {
+    sd := env("MATEST_SCRATCH")
+    if sd == "" { sd = ".matest" }
+    mkdir(sd)
+    mkdir(sd + "/tmp")
+    rt := sd + "/tmp/vitest-config.mjs"
+    write_file(rt, js_rt())
+    node := env("NODE")
+    if node == "" { node = "node" }
+    code, out, err := exec("MATEST_VITEST_CONFIG=" + sh_q(cfile) + " " + sh_q(node) + " " + sh_q(rt) + " --vitest-config")
+    if code != 0 || !json_valid(trim(out)) { fail_exit(80, "invalid_config", "could not read the vitest config: " + tail_str(err + out, 600), []string{"node --version"}, false) }
+    ji := parse(trim(out), JestInfo{})
+    if !ji.ok { fail_exit(80, "invalid_config", ji.error, []string{}, false) }
+    for _, u := range ji.unsupported { eprintln("matest: vitest option not supported yet, ignored: " + u) }
+    e := make(map[string]string)
+    e["MATEST_VITEST"] = env("PWD")
+    e["MATEST_VITEST_CONFIG"] = cfile
+    su := Suite{"vitest", "js", ji.files, []string{}, e, "", "", "", "", []string{}, ""}
+    return Config{"0.1", []Suite{su}, ji.timeout_ms, ji.jobs}
+}
+
 // jest_detect: the jest config file name if this directory has one and no matest.json.
 func jest_detect() {
     if env("MATEST_JEST_CONFIG") != "" { return env("MATEST_JEST_CONFIG") }
@@ -207,6 +283,7 @@ func jest_config(cfile) {
 
 func load_config(a) {
     path := flag_val(a, "--config")
+    if has_flag(a, "--vitest") { return vitest_config(flag_val(a, "--vitest-config")) }
     jc := flag_val(a, "--jest-config")
     if jc != "" { return jest_config(jc) }
     if path == "" && !file_exists("matest.json") && jest_detect() != "" { return jest_config(jest_detect()) }
@@ -229,7 +306,7 @@ func selected(c, pos) {
             if !file_exists(f) { continue }
             ok := len(pos) == 0
             for _, p := range pos {
-                if f == p || has_prefix(f, p + "/") || (has_prefix(s.name, "jest") && contains(f, p)) { ok = true }
+                if f == p || has_prefix(f, p + "/") || ((has_prefix(s.name, "jest") || s.name == "vitest") && contains(f, p)) { ok = true }
             }
             if ok {
                 files = append(files, f)
@@ -495,7 +572,7 @@ func main() {
     rest := []string{}
     i := 1
     while i < len(a) { rest = append(rest, a[i])  i = i + 1 }
-    if c == "jest" { cmd_run(jest_args(rest)) } else if c == "run" { cmd_run(rest) } else if c == "list" { cmd_list(rest) } else if c == "init" { cmd_init() } else if c == "feedback" { cmd_feedback(rest) } else if c == "why" { cmd_why(rest) } else if c == "clean" { cmd_clean() } else if c == "watch" { cmd_watch(rest) } else if c == "guide" { println(guide_json()) } else if c == "help-json" || c == "--help-json" || c == "help" || c == "--help" { println(help_json()) } else if c == "version" || c == "--version" { println("{\"ok\":true,\"tool\":\"matest\",\"version\":\"" + matest_version() + "\"}") } else {
+    if c == "jest" { cmd_run(jest_args(rest)) } else if c == "vitest" { cmd_run(vitest_args(rest)) } else if c == "run" { cmd_run(rest) } else if c == "list" { cmd_list(rest) } else if c == "init" { cmd_init() } else if c == "feedback" { cmd_feedback(rest) } else if c == "why" { cmd_why(rest) } else if c == "clean" { cmd_clean() } else if c == "watch" { cmd_watch(rest) } else if c == "guide" { println(guide_json()) } else if c == "help-json" || c == "--help-json" || c == "help" || c == "--help" { println(help_json()) } else if c == "version" || c == "--version" { println("{\"ok\":true,\"tool\":\"matest\",\"version\":\"" + matest_version() + "\"}") } else {
         fail_exit(80, "invalid_arguments", "unknown command: " + c, []string{"matest help-json"}, false)
     }
 }

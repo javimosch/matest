@@ -156,7 +156,19 @@ empty files' percentages for the reporters after it. Also fixed: `last.json` now
 teamcity coverage reporter (printed on stderr; identical to jest's block for both providers) and
 `--coverageReporters` on the command line (repeatable), so every istanbul reporter jest documents is covered.
 
+## M14 — vitest drop-in, project-shaped benchmark — **v0.15.0**
+`matest vitest`: config through the project's vite (`loadConfigFromFile`, vitest's configDefaults for include/exclude),
+one vite server per worker with vitest's hoistMocksPlugin plus equivalents of its MetaEnvReplacer and CSS plugins; an
+async SSR module runner (vite 8 helpers incl. `__vite_ssr_exportName__`, virtual `\0` ids); dependencies evaluated
+fresh per test file (ESM via vite, CommonJS via matest's loader in the main realm), standing in for vitest's
+process-per-file isolation; globals and env restored after each file; vitest's own environments (happy-dom, jsdom)
+and `@vitest-environment` comments; the `vi` API and vitest's extra matchers; vitest 3+ `mockReset` semantics.
+**Verified** on a private Vue 3 + TS app (vitest 4.1.4, 69 files, 1,122 tests): identical per-test outcomes.
+**Benchmark** (`bench/gen-real.py`, `bench/bench-real.py`, rbm4): 3.3–3.6× faster than jest 29.7 on a
+`jest.mock`-heavy Node corpus, 1.9× on babel-jest + jsdom, 8.4× faster than vitest 4.1, same test counts.
+
 ## Still open
+- vitest: coverage, vitest-format snapshots, browser mode, workspaces/projects.
 - jest drop-in: `jest.mock` in native ESM test files (jest's own support is experimental:
   `jest.unstable_mockModule` under --experimental-vm-modules). Deliberately not chased until a project needs it.
 - `update` (cli-update-spec): needs a public `/version` endpoint serving `{version, download, sha256}`;

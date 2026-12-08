@@ -536,6 +536,14 @@ function makeApi(file, cfg, ctxGlobal) {
       toHaveReturnedTimes: (n) => { needMock(actual, 'toHaveReturnedTimes'); chk(rets().length === n, `expected ${n} returns, got ${rets().length}`, n, rets().length); },
       toHaveReturnedWith: (v) => { needMock(actual, 'toHaveReturnedWith'); chk(rets().some((r) => equals(r.value, v, false)), `expected a return of ${show(v)}`, v, rets().map((r) => r.value)); },
       toHaveLastReturnedWith: (v) => { needMock(actual, 'toHaveLastReturnedWith'); const r = actual.mock.results[actual.mock.results.length - 1]; chk(r && r.type === 'return' && equals(r.value, v, false), `expected last return ${show(v)}`, v, r && r.value); },
+      toHaveBeenCalledOnce: () => { needMock(actual, 'toHaveBeenCalledOnce'); chk(calls().length === 1, `expected one call, got ${calls().length}`, 1, calls().length); },
+      toHaveBeenCalledExactlyOnceWith: (...a) => { needMock(actual, 'toHaveBeenCalledExactlyOnceWith'); chk(calls().length === 1 && equals(calls()[0], a, false), `expected exactly one call with ${show(a)}; calls: ${show(calls())}`, a, calls()); },
+      toBeTypeOf: (t) => chk(typeof actual === t, `expected ${show(actual)} to be type of ${t}`, t, typeof actual),
+      toSatisfy: (fn) => chk(!!fn(actual), `expected ${show(actual)} to satisfy the predicate`, 'predicate', actual),
+      toBeOneOf: (arr) => chk(arr.some((x) => equals(actual, x, false)), `expected ${show(actual)} to be one of ${show(arr)}`, arr),
+      toHaveBeenCalledBefore: (other) => { needMock(actual, 'toHaveBeenCalledBefore'); const a = actual.mock.invocationCallOrder[0], b = other.mock.invocationCallOrder[0]; chk(a !== undefined && (b === undefined || a < b), 'expected the mock to have been called before the other', 'before', 'after'); },
+      toHaveBeenCalledAfter: (other) => { needMock(actual, 'toHaveBeenCalledAfter'); const a = actual.mock.invocationCallOrder[0], b = other.mock.invocationCallOrder[0]; chk(a !== undefined && b !== undefined && a > b, 'expected the mock to have been called after the other', 'after', 'before'); },
+      toHaveResolved: () => { needMock(actual, 'toHaveResolved'); chk(actual.mock.results.some((r) => r.type === 'return'), 'expected the mock to have resolved', 'resolved', 'no'); },
       toHaveNthReturnedWith: (n, v) => { needMock(actual, 'toHaveNthReturnedWith'); const r = actual.mock.results[n - 1]; chk(r && r.type === 'return' && equals(r.value, v, false), `expected return #${n} ${show(v)}`, v, r && r.value); },
       toMatchSnapshot: (a, b) => snapMatch(actual, neg, false, a, b, false, fromPromise),
       toMatchInlineSnapshot: (a, b) => snapMatch(actual, neg, true, a, b, false, fromPromise),
@@ -645,7 +653,7 @@ function makeApi(file, cfg, ctxGlobal) {
     f._isMockFunction = true;
     f.getMockImplementation = () => conf.impl;
     f.mockClear = () => { state = freshState(); return f; };
-    f.mockReset = () => { f.mockClear(); conf = { impl: undefined, once: [], name: 'jest.fn()' }; return f; };
+    f.mockReset = () => { f.mockClear(); conf = { impl: VITEST_MODE ? f._initialImpl : undefined, once: [], name: VITEST_MODE ? 'vi.fn()' : 'jest.fn()' }; return f; };   // vitest 3+: back to the vi.fn(impl) implementation
     f.mockRestore = () => { f.mockReset(); if (f._restore) f._restore(); return undefined; };
     f.mockImplementation = (i) => { conf.impl = i; return f; };
     f.mockImplementationOnce = (i) => { conf.once.push(i); return f; };
@@ -659,7 +667,8 @@ function makeApi(file, cfg, ctxGlobal) {
     f.mockName = (n) => { conf.name = n; return f; };
     f.getMockName = () => conf.name;
     f.withImplementation = (i, cb) => { const prev = conf.impl; conf.impl = i; const r = cb(); if (r && typeof r.then === 'function') return r.finally(() => { conf.impl = prev; }); conf.impl = prev; };
-    if (implementation) f.mockImplementation(implementation);
+    if (implementation) { f.mockImplementation(implementation); f._initialImpl = implementation; }
+    if (VITEST_MODE) { conf.name = 'vi.fn()'; Object.defineProperty(state, 'settledResults', { get: () => state.results.map((r) => r), enumerable: false }); }
     st.mocks.add(f);
     return f;
   }
@@ -858,7 +867,9 @@ function makeRuntime(cfg, ctx, api, testFile, conditions) {
   const unmocked = new Set();
   const virtuals = new Set();
   let automockAll = !!(cfg && cfg.automock);
-  const ctxJSON = vm.runInContext('JSON', ctx);
+  // ctx null = node's main realm (vitest mode: CommonJS dependencies, fresh per test file)
+  const ctxJSON = ctx ? vm.runInContext('JSON', ctx) : JSON;
+  const runIn = (s) => (ctx ? s.runInContext(ctx) : s.runInThisContext());
   const CJS = ['.js', '.cjs', '.json', '.node', '.ts', '.cts', '.jsx', '.tsx', '.mjs', '.mts'];
   // jest-resolve tries the path, then each moduleFileExtensions suffix, then <dir>/index.<ext>
   const withExts = (base) => {
@@ -1013,7 +1024,7 @@ function makeRuntime(cfg, ctx, api, testFile, conditions) {
     registry.set(path, mod);
     if (ext === '.json') { try { mod.exports = ctxJSON.parse(readFileSync(path, 'utf8')); } catch (e) { registry.delete(path); throw e; } mod.loaded = true; return mod.exports; }
     let fnc;
-    try { fnc = compile(path).runInContext(ctx)['Object.<anonymous>']; }
+    try { fnc = runIn(compile(path))['Object.<anonymous>']; }
     catch (e) {
       registry.delete(path);
       if (e && /Cannot use import statement|Unexpected token 'export'|import\.meta/.test(String(e.message))) return realRequire(path);
@@ -1066,7 +1077,7 @@ function makeRuntime(cfg, ctx, api, testFile, conditions) {
     mod.require = makeRequire(mod);
     mainMod = mod;
     registry.set(path, mod);
-    const fnc = compile(path).runInContext(ctx)['Object.<anonymous>'];
+    const fnc = runIn(compile(path))['Object.<anonymous>'];
     fnc.call(mod.exports, mod, mod.exports, mod.require, dirname(path), path, jestFor(path));
     mod.loaded = true;
   }
@@ -1181,6 +1192,7 @@ async function runTree(api, cfg, file, rel) {
       const t0 = Date.now();
       st.assertions = 0; st.expectN = null; st.hasAssertions = false; st.currentTestName = name;
       if (cfg) { if (cfg.clearMocks) api.jestBase.clearAllMocks(); if (cfg.resetMocks) api.jestBase.resetAllMocks(); if (cfg.restoreMocks) api.jestBase.restoreAllMocks(); }
+      if (api.beforeEachTest) api.beforeEachTest();
       let err = null;
       try { for (const h of bef) await invoke(h.fn, h.fn.length > 0, tmo(h), 'a beforeEach hook'); }
       catch (e) { err = e; }
@@ -1208,6 +1220,7 @@ async function runTree(api, cfg, file, rel) {
 
 // ---------------------------------- one CommonJS file in a fresh context ---------------------------
 let JEST = null;
+let VITEST_MODE = false;
 let SHARED_CONSOLE = null;
 // the file's environment: a `@jest-environment` docblock wins over the config, as in jest
 function envFor(f) {
@@ -11074,8 +11087,289 @@ async function coverageReport() {
   process.stdout.write(JSON.stringify({ provider: mode === 'istanbul' ? 'babel' : 'v8', files: Object.keys(sums).length, total: { lines: total.lines.pct, statements: total.statements.pct, branches: total.branches.pct, functions: total.functions.pct }, thresholds_ok: fails.length === 0, threshold_failures: fails, summary_json: relative(process.cwd(), join(outDir, 'coverage-summary.json')) }) + '\n');
 }
 
+// ================================ vitest mode ========================================================
+// The project's own vite does all transforming and resolving (plugins such as plugin-vue, aliases, TS,
+// import.meta.env) with vitest's own hoistMocksPlugin; matest runs the SSR-transformed modules itself, a fresh
+// module registry per test file, node_modules externalized to native import() as vitest does by default.
+let VT = null;
+const VT_CONFIGS = ['vitest.config.ts', 'vitest.config.mts', 'vitest.config.js', 'vitest.config.mjs', 'vitest.config.cts', 'vitest.config.cjs', 'vite.config.ts', 'vite.config.mts', 'vite.config.js', 'vite.config.mjs', 'vite.config.cts', 'vite.config.cjs'];
+async function vitestLoad(root) {
+  const req = createRequire(join(root, 'package.json'));
+  const vite = await import(pathToFileURL(req.resolve('vite')).href);
+  let file = process.env.MATEST_VITEST_CONFIG ? resolve(root, process.env.MATEST_VITEST_CONFIG) : null;   // empty = auto
+  if (!file) for (const n of VT_CONFIGS) if (existsSync(join(root, n))) { file = join(root, n); break; }
+  const loaded = file ? await vite.loadConfigFromFile({ command: 'serve', mode: 'test' }, file, root, 'silent') : null;
+  let defaults = { include: ['**/*.{test,spec}.?(c|m)[jt]s?(x)'], exclude: ['**/node_modules/**', '**/.git/**'] };
+  try { const vc = await import(pathToFileURL(createRequire(req.resolve('vitest/package.json')).resolve('./dist/config.js')).href); if (vc.configDefaults) defaults = vc.configDefaults; } catch {}
+  return { vite, file, test: (loaded && loaded.config && loaded.config.test) || {}, req, defaults };
+}
+function vitestDiscover(root, test, defaults) {
+  const dir = test.dir ? resolve(root, test.dir) : root;
+  const inc = (test.include || defaults.include).map((g) => globRe(g, true));
+  const exc = [...(test.exclude || defaults.exclude)].map((g) => globRe(g, true));
+  const found = [];
+  const walk = (d) => { let es; try { es = readdirSync(d, { withFileTypes: true }); } catch { return; } for (const e of es) { const p = join(d, e.name); const rel = relative(dir, p); if (e.isDirectory()) { if (e.name === 'node_modules' || e.name === '.git') continue; walk(p); continue; } if (inc.some((r) => r.test(rel)) && !exc.some((r) => r.test(rel) || r.test(rel + '/'))) found.push(p); } };
+  walk(dir);
+  return found.sort().map((p) => relative(process.cwd(), p));
+}
+async function vitestInit() {
+  const root = resolve(process.env.MATEST_VITEST);
+  const L = await vitestLoad(root);
+  const { hoistMocksPlugin } = await import(pathToFileURL(L.req.resolve('@vitest/mocker/node')).href);
+  // vitest's own plugin set, the parts that change module code: import.meta.env read at run time
+  // (MetaEnvReplacerPlugin, so vi.stubEnv works), CSS not processed unless test.css says so, mock hoisting
+  const strip = (code) => { try { return createRequire(L.req.resolve('vitest/package.json'))('strip-literal').stripLiteral(code); } catch { return code; } };
+  const metaEnv = { name: 'matest:meta-env-replacer', enforce: 'pre', transform(code) {
+    if (!/\bimport\.meta\.env\b/.test(code)) return null;
+    const stripped = strip(code); let outc = '', last = 0;
+    for (const m of stripped.matchAll(/\bimport\.meta\.env\b/g)) { outc += code.slice(last, m.index) + 'Object.assign(globalThis.__vitest_worker__?.metaEnv ?? import.meta.env)'; last = m.index + m[0].length; }
+    return { code: outc + code.slice(last), map: null };
+  } };
+  const cssOn = L.test.css === true || (L.test.css && L.test.css.include);
+  // as vitest's CSSEnablerPlugin: empty the CSS before the CSS pipeline (pre), stub the module after it (post)
+  const isCSS = (id) => /\.(css|less|sass|scss|styl|stylus|pcss|postcss|sss)(?:$|\?)/.test(id);
+  const cssPre = { name: 'matest:css-disable', enforce: 'pre', transform(code, id) { if (!cssOn && isCSS(id)) return { code: '' }; } };
+  const cssPost = { name: 'matest:css-empty-post', enforce: 'post', transform(code, id) {
+    if (cssOn || !isCSS(id)) return;
+    if (/\.module\.(css|less|sass|scss|styl|stylus|pcss|postcss|sss)(?:$|\?)/.test(id) && !/[?&]inline\b/.test(id)) return { code: 'export default new Proxy(Object.create(null), { get(_, style) { return style; } })' };
+    return { code: 'export default ""' };
+  } };
+  const server = await L.vite.createServer({ root, configFile: L.file || false, logLevel: 'silent', mode: 'test', clearScreen: false, server: { middlewareMode: true, hmr: false, ws: false, watch: null }, appType: 'custom', optimizeDeps: { noDiscovery: true, include: [] }, plugins: [metaEnv, cssPre, cssPost, hoistMocksPlugin()] });
+  const env = { BASE_URL: server.config.base || '/', MODE: 'test', DEV: true, PROD: false, SSR: true, ...L.vite.loadEnv('test', server.config.envDir || root, server.config.envPrefix || 'VITE_') };
+  const t = L.test;
+  VT = { root, server, test: t, env, cfg: { testTimeout: t.testTimeout || 5000, hookTimeout: t.hookTimeout || 10000, clearMocks: !!t.clearMocks, resetMocks: !!t.mockReset, restoreMocks: !!t.restoreMocks, unstubGlobals: !!t.unstubGlobals, unstubEnvs: !!t.unstubEnvs } };
+  try { VT.envs = (await import(pathToFileURL(createRequire(L.req.resolve('vitest/package.json')).resolve('./dist/environments.js')).href)).builtinEnvironments; } catch { VT.envs = null; }
+  VITEST_MODE = true;
+}
+// the file's environment: a `@vitest-environment` docblock or comment wins over the config, as in vitest
+function vtEnvFor(f) {
+  let src = ''; try { src = readFileSync(f, 'utf8'); } catch {}
+  const m = src.match(/@vitest-environment\s+([\w-]+)/);
+  return m ? m[1] : VT.test.environment || 'node';
+}
+const VT_INLINE_EXT = /\.(vue|ts|tsx|mts|cts|jsx|svelte|css|scss|less|svg|png|jpe?g|gif|webp)(\?|$)/;
+function vtIsExternal(id) {
+  if (Module.isBuiltin(id) || id.startsWith('node:')) return true;
+  if (id.startsWith('\0') || id.startsWith('virtual:')) return false;
+  if (!id.includes('/node_modules/')) return false;
+  const inl = VT.test.server && VT.test.server.deps && VT.test.server.deps.inline;
+  if (inl === true) return false;
+  if (Array.isArray(inl) && inl.some((x) => (x instanceof RegExp ? x.test(id) : id.includes('/node_modules/' + x + '/')))) return false;
+  return !VT_INLINE_EXT.test(id);
+}
+const vtScripts = new Map();
+async function runVitestFile(f, rel) {
+  await covReset();
+  const F = { registry: new Map(), mocks: new Map(), mockCache: new Map(), pending: [], stack: [], resolveCache: new Map(), stubbedGlobals: new Map(), stubbedEnv: new Map() };
+  const globalsBefore = new Map(Object.getOwnPropertyNames(globalThis).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
+  const envBefore = { ...process.env };
+  const env = { ...VT.env };
+  globalThis.__vitest_worker__ = { metaEnv: env };
+  const api = makeApi(f, { ...VT.cfg }, globalThis);
+  api.st.timeout = VT.cfg.testTimeout;
+  const server = VT.server;
+  const vtResolve = async (url, importer) => {
+    const ck = url + '\0' + importer;
+    if (F.resolveCache.has(ck)) return F.resolveCache.get(ck);
+    let id;
+    if (Module.isBuiltin(url)) id = url.startsWith('node:') ? url : 'node:' + url;
+    else {
+      const r = await server.pluginContainer.resolveId(url, importer, { ssr: true });
+      id = r ? (typeof r === 'string' ? r : r.id) : url.startsWith('/') && existsSync(join(VT.root, url)) ? join(VT.root, url) : url;
+    }
+    F.resolveCache.set(ck, id);
+    return id;
+  };
+  const caller = () => F.stack[F.stack.length - 1] || f;
+  const flushMocks = async () => {
+    while (F.pending.length) {
+      const m = F.pending.shift();
+      const id = await vtResolve(m.path, m.importer);
+      if (m.unmock) { F.mocks.delete(id); F.mockCache.delete(id); continue; }
+      F.mocks.set(id, m); F.mockCache.delete(id);
+    }
+  };
+  const interop = (ns) => (ns && ns.default && ns.default.__esModule ? new Proxy(ns, { get: (t, k) => (k in t.default ? t.default[k] : t[k]) }) : ns);
+  async function loadExternal(id) {
+    if (F.registry.has(id)) return F.registry.get(id).exports;
+    const ns = interop(await import(id.startsWith('node:') ? id : pathToFileURL(id.replace(/\?.*$/, '')).href));
+    F.registry.set(id, { exports: ns });
+    return ns;
+  }
+  async function getMock(id, url) {
+    if (F.mockCache.has(id)) return F.mockCache.get(id);
+    const m = F.mocks.get(id);
+    let ns;
+    if (typeof m.factory === 'function') {
+      const importOriginal = () => loadActual(id);
+      ns = await m.factory(importOriginal);
+      if (ns == null || typeof ns !== 'object') throw new Error(`[vitest] vi.mock("${url}", factory?) is not returning an object. Did you mean to return an object with a "default" key?`);
+    } else {
+      const base = id.replace(/\?.*$/, '');
+      const adj = join(dirname(base), '__mocks__', basename(base));
+      const rootMock = !url.startsWith('.') && !url.startsWith('/') ? [join(VT.root, '__mocks__', url + '.js'), join(VT.root, '__mocks__', url + '.ts')].find((p) => existsSync(p)) : null;
+      const mp = rootMock || (existsSync(adj) ? adj : null);
+      if (mp) ns = await loadInline(mp, true);
+      else { const actual = await loadActual(id); const o = {}; for (const k of Object.keys(actual)) o[k] = actual[k]; ns = api.automock(o); }
+    }
+    F.mockCache.set(id, ns);
+    return ns;
+  }
+  // dependencies (node_modules) are evaluated fresh for every test file, as under vitest's process-per-file
+  // isolation: ESM through vite's SSR transform, CommonJS through matest's CommonJS loader (main realm)
+  const cjsRt = makeRuntime(null, null, api, f);
+  const cjsNs = (exp) => {
+    if (exp && exp.__esModule) { const ns = Object.create(null); for (const k of Object.keys(exp)) ns[k] = exp[k]; if (!('default' in ns)) ns.default = exp; return ns; }
+    const ns = Object.create(null); ns.default = exp;
+    if (exp && (typeof exp === 'object' || typeof exp === 'function')) for (const k of Object.keys(exp)) if (k !== 'default') ns[k] = exp[k];
+    return ns;
+  };
+  const isCjsFile = (file) => {
+    if (file.endsWith('.cjs')) return true;
+    if (file.endsWith('.mjs')) return false;
+    if (!/\.js$/.test(file)) return false;
+    for (let d = dirname(file); d !== dirname(d); d = dirname(d)) { const pj = join(d, 'package.json'); if (existsSync(pj)) { try { return JSON.parse(readFileSync(pj, 'utf8')).type !== 'module'; } catch { return true; } } }
+    return true;
+  };
+  async function loadActual(id) {
+    if (id.startsWith('node:') || Module.isBuiltin(id)) return loadExternal(id);
+    const file = id.replace(/\?.*$/, '');
+    if (file.includes('/node_modules/') && isCjsFile(file)) {
+      if (F.registry.has(id)) return F.registry.get(id).exports;
+      const ns = cjsNs(cjsRt.loadModule(file, f));
+      F.registry.set(id, { exports: ns });
+      return ns;
+    }
+    return loadInline(id);
+  }
+  async function ssrImport(url, importer) {
+    if (url === 'vitest' || url === '@vitest/runner') return F.vitestModule;
+    // vite's URL form of ids: /@id/ prefix, __x00__ for the \0 of virtual modules
+    if (url.startsWith('/@id/')) url = url.slice(5).replace(/^__x00__/, '\0');
+    await flushMocks();
+    const id = await vtResolve(url, importer);
+    if (F.mocks.has(id)) return getMock(id, url);
+    return loadActual(id);
+  }
+  async function loadInline(id, bypassMocks) {
+    const e = F.registry.get(id);
+    if (e) return e.evaluating ? e.exports : (await e.promise, e.exports);
+    const exports = Object.create(null);
+    Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module', enumerable: false });
+    const entry = { exports, evaluating: true };
+    F.registry.set(id, entry);
+    entry.promise = (async () => {
+      const r = await server.transformRequest(id, { ssr: true });
+      if (!r) throw new Error(`Failed to load url ${id}`);
+      const file = id.startsWith('\0') ? id.slice(1) : id.replace(/\?.*$/, '');
+      let sc = vtScripts.get(r.code);
+      if (!sc) { sc = new vm.Script('(async function (__vite_ssr_exports__, __vite_ssr_import_meta__, __vite_ssr_import__, __vite_ssr_dynamic_import__, __vite_ssr_exportAll__, __vite_ssr_exportName__) {"use strict";' + r.code + '\n})', { filename: file, importModuleDynamically: vm.constants && vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER }); vtScripts.set(r.code, sc); }
+      const fn = sc.runInThisContext();
+      const meta = { url: pathToFileURL(file).href, filename: file, dirname: dirname(file), env, resolve: (s) => pathToFileURL(resolve(dirname(file), s)).href, glob: () => ({}) };
+      const imp = (u) => ssrImport(u, id);
+      const exportAll = (mod) => { for (const k in mod) if (k !== 'default' && !(k in exports)) Object.defineProperty(exports, k, { enumerable: true, configurable: true, get: () => mod[k] }); };
+      F.stack.push(id);
+      const exportName = (name, getter) => Object.defineProperty(exports, name, { enumerable: true, configurable: true, get: getter });
+      try { await fn(exports, meta, imp, imp, exportAll, exportName); } finally { F.stack.pop(); }
+      Object.seal(exports);
+      entry.evaluating = false;
+    })();
+    try { await entry.promise; } catch (err) { F.registry.delete(id); throw err; }
+    return exports;
+  }
+  // ---- the vi object ----
+  const jb = api.jestBase;
+  const queueMock = (path, factory, opts, extra) => F.pending.push({ path, factory: typeof factory === 'function' ? factory : null, opts: typeof factory === 'object' ? factory : opts, importer: caller(), ...extra });
+  const vi = Object.create(jb);
+  Object.assign(vi, {
+    hoisted: (fn) => fn(),
+    mock: (path, factory, opts) => { queueMock(typeof path === 'string' ? path : String(path), factory, opts); },
+    doMock: (path, factory, opts) => { queueMock(String(path), factory, opts); },
+    unmock: (path) => { F.pending.push({ path: String(path), unmock: true, importer: caller() }); },
+    doUnmock: (path) => { F.pending.push({ path: String(path), unmock: true, importer: caller() }); },
+    importActual: async (path) => { await flushMocks(); return loadActual(await vtResolve(path, caller())); },
+    importMock: async (path) => { const id = await vtResolve(path, caller()); if (!F.mocks.has(id)) F.mocks.set(id, { factory: null }); return getMock(id, path); },
+    mocked: (x) => x,
+    resetModules: () => { for (const k of [...F.registry.keys()]) if (!F.mocks.has(k)) F.registry.delete(k); return vi; },
+    stubGlobal: (name, value) => { if (!F.stubbedGlobals.has(name)) F.stubbedGlobals.set(name, Object.getOwnPropertyDescriptor(globalThis, name)); Object.defineProperty(globalThis, name, { value, writable: true, configurable: true, enumerable: true }); return vi; },
+    unstubAllGlobals: () => { for (const [k, d] of F.stubbedGlobals) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; } F.stubbedGlobals.clear(); return vi; },
+    stubEnv: (name, value) => { if (!F.stubbedEnv.has(name)) F.stubbedEnv.set(name, { had: name in env, v: env[name], hadP: name in process.env, p: process.env[name] }); env[name] = value; if (value === undefined) delete process.env[name]; else process.env[name] = String(value); return vi; },
+    unstubAllEnvs: () => { for (const [k, o] of F.stubbedEnv) { if (o.had) env[k] = o.v; else delete env[k]; if (o.hadP) process.env[k] = o.p; else delete process.env[k]; } F.stubbedEnv.clear(); return vi; },
+    useFakeTimers: (o = {}) => { const tf = o.toFake; const dnf = ['nextTick', 'queueMicrotask'].filter((k) => !(tf && tf.includes(k))); api.useFake({ ...o, doNotFake: [...(o.doNotFake || []), ...dnf] }); return vi; },
+    isFakeTimers: () => api.st.fakeOn,
+    getMockedSystemTime: () => (api.st.fakeOn ? new REAL.Date(api.st.clock.now) : null),
+    waitFor: async (cb, o) => { const timeout = typeof o === 'number' ? o : (o && o.timeout) || 1000, interval = (o && o.interval) || 50; const t0 = REAL.Date.now(); for (;;) { try { return await cb(); } catch (e) { if (REAL.Date.now() - t0 > timeout) throw e; } await new Promise((r) => REAL.setTimeout(r, interval)); } },
+    waitUntil: async (cb, o) => { const timeout = typeof o === 'number' ? o : (o && o.timeout) || 1000, interval = (o && o.interval) || 50; const t0 = REAL.Date.now(); for (;;) { const v = await cb(); if (v) return v; if (REAL.Date.now() - t0 > timeout) throw new Error('Timed out in waitUntil!'); await new Promise((r) => REAL.setTimeout(r, interval)); } },
+    dynamicImportSettled: async () => { await new Promise((r) => REAL.setTimeout(r, 0)); },
+    setConfig: () => vi, resetConfig: () => vi,
+  });
+  const G = api.G;
+  const noop = () => {};
+  F.vitestModule = { ...G, vi, vitest: vi, suite: G.describe, expect: G.expect, assert: (v, m) => { if (!v) throw new Error(m || 'assertion failed'); }, onTestFailed: noop, onTestFinished: noop, expectTypeOf: () => new Proxy(function () {}, { get: (t, k) => (k === 'then' ? undefined : t), apply: (t) => t }), assertType: noop, bench: noop, chai: undefined, default: undefined };
+  F.vitestModule.default = F.vitestModule;
+  if (VT.test.globals) Object.assign(globalThis, G, { vi, vitest: vi, suite: G.describe });
+  // config-driven per-test resets, as vitest's runner
+  const cfg = { ...VT.cfg };
+  const origClear = jb.clearAllMocks;
+  api.beforeEachTest = () => { if (cfg.unstubGlobals) vi.unstubAllGlobals(); if (cfg.unstubEnvs) vi.unstubAllEnvs(); };
+  let loadErr = null;
+  let envTeardown = null;
+  const envName = vtEnvFor(f);
+  if (envName !== 'node') {
+    const E = VT.envs && VT.envs[envName];
+    if (!E) { out({ event: 'suite_error', status: 'errored', message: `Test suite failed to run: environment "${envName}" is not supported` }); out({ event: 'summary', passed: 0, failed: 0 }); return; }
+    try { const r = await E.setup(globalThis, VT.test.environmentOptions || {}); envTeardown = r && r.teardown; }
+    catch (e) { out({ event: 'suite_error', status: 'errored', message: 'Test suite failed to run: environment ' + envName + ': ' + String((e && e.message) || e) }); out({ event: 'summary', passed: 0, failed: 0 }); return; }
+  }
+  try {
+    for (const s of [].concat(VT.test.setupFiles || [])) await loadInline(await vtResolve(resolve(VT.root, s), join(VT.root, 'index.html')));
+    await loadInline(resolve(f));
+  } catch (e) { loadErr = e; }
+  const restore = async () => {
+    api.useReal(); vi.unstubAllGlobals(); vi.unstubAllEnvs();
+    if (envTeardown) { try { await envTeardown(globalThis); } catch {} }
+    for (const k of Object.getOwnPropertyNames(globalThis)) if (!globalsBefore.has(k)) { try { delete globalThis[k]; } catch {} }
+    for (const [k, d] of globalsBefore) { const now = Object.getOwnPropertyDescriptor(globalThis, k); if (!now || ('value' in d && now.value !== d.value)) { try { Object.defineProperty(globalThis, k, d); } catch {} } }
+    for (const k of Object.keys(process.env)) if (!(k in envBefore)) delete process.env[k];
+    Object.assign(process.env, envBefore);
+  };
+  if (loadErr) {
+    out({ event: 'suite_error', status: 'errored', message: 'Test suite failed to run: ' + String((loadErr && loadErr.stack) || loadErr).slice(0, 1500) });
+    out({ event: 'summary', passed: 0, failed: 0 });
+    await restore();
+    return;
+  }
+  await runTree(api, cfg, f, rel || relative(process.cwd(), f));
+  await restore();
+  out({ event: 'summary', passed: 0, failed: 0 });
+}
+
 // ================================ entry points ====================================================
 const mode = process.argv[2];
+if (mode === '--vitest-config') {
+  try {
+    const root = process.cwd();
+    const L = await vitestLoad(root);
+    process.stdout.write(JSON.stringify({ ok: true, from: L.file ? relative(root, L.file) : '', files: vitestDiscover(root, L.test, L.defaults), jobs: 0, timeout_ms: L.test.testTimeout || 5000, collect_coverage: false, unsupported: [L.test.environment && L.test.environment !== 'node' ? 'environment=' + L.test.environment : null, L.test.browser && L.test.browser.enabled ? 'browser mode' : null].filter(Boolean) }) + '\n');
+  } catch (e) { process.stdout.write(JSON.stringify({ ok: false, error: 'vitest config failed to load: ' + String((e && e.message) || e) }) + '\n'); }
+  process.exit(0);
+}
+if (process.env.MATEST_VITEST) {
+  await vitestInit();
+  const files = mode === '--batch' ? (process.env.MATEST_FILES || '').split('\n').filter(Boolean) : [mode];
+  let current = '';
+  process.on('uncaughtException', (e) => out({ event: 'suite_error', status: 'errored', message: 'uncaught exception in ' + current + ': ' + String((e && e.stack) || e).slice(0, 800) }));
+  process.on('unhandledRejection', (e) => out({ event: 'suite_error', status: 'errored', message: 'unhandled rejection in ' + current + ': ' + String((e && e.stack) || e).slice(0, 800) }));
+  for (const f of files) {
+    current = f;
+    if (mode === '--batch') out({ event: 'file_begin', name: f });
+    const t0 = Date.now();
+    await runVitestFile(resolve(f), f);
+    if (mode === '--batch') out({ event: 'file_end', name: f, ms: Date.now() - t0 });
+  }
+  try { await VT.server.close(); } catch {}
+  process.exit(0);
+}
 if (mode === '--jest-config') {
   try {
     const c = await loadJestConfig(process.cwd());

@@ -1,0 +1,128 @@
+{
+ "vitest": "4.1.4",
+ "numPassedTests": 14,
+ "numFailedTests": 1,
+ "testResults": [
+  {
+   "name": "dom.test.ts",
+   "message": "",
+   "assertionResults": [
+    {
+     "ancestorTitles": [],
+     "title": "happy-dom via docblock",
+     "status": "passed"
+    }
+   ]
+  },
+  {
+   "name": "env-timers.test.ts",
+   "message": "",
+   "assertionResults": [
+    {
+     "ancestorTitles": [
+      "timers"
+     ],
+     "title": "fake setTimeout",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "timers"
+     ],
+     "title": "nextTick is not faked by default",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "timers"
+     ],
+     "title": "setSystemTime",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "env and globals"
+     ],
+     "title": "import.meta.env.MODE is test",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "env and globals"
+     ],
+     "title": "vi.stubEnv reaches import.meta.env",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "env and globals"
+     ],
+     "title": "vi.stubGlobal",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "env and globals"
+     ],
+     "title": "globals stubbed in an earlier test are gone",
+     "status": "passed"
+    }
+   ]
+  },
+  {
+   "name": "mocks.test.ts",
+   "message": "",
+   "assertionResults": [
+    {
+     "ancestorTitles": [
+      "vi.mock"
+     ],
+     "title": "factory with importOriginal replaces one export, keeps the rest",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "vi.mock"
+     ],
+     "title": "vi.importActual gives the real module",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "vi.mock"
+     ],
+     "title": "fails on purpose",
+     "status": "failed"
+    },
+    {
+     "ancestorTitles": [
+      "vi.fn"
+     ],
+     "title": "mockReset returns to the vi.fn(impl) implementation (vitest 3+)",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "vi.fn"
+     ],
+     "title": "spyOn + restoreAllMocks",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "vi.fn"
+     ],
+     "title": "each 1 2",
+     "status": "passed"
+    },
+    {
+     "ancestorTitles": [
+      "vi.fn"
+     ],
+     "title": "each 3 4",
+     "status": "passed"
+    }
+   ]
+  }
+ ]
+}

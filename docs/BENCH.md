@@ -108,3 +108,24 @@ What it costs and what it does not prove:
 Same corpus and command (`bench/bench.py --only js`), on rbm4 (shared 10-core VM, node 22.23.5; bare node startup 160 ms; load ≈ 2 at the start). One run, median of 3:
 matest warm 4 jobs 352 ms · jest 30.5.2 --maxWorkers=4 3,521 ms · matest cold 4 jobs 7,559 ms · matest warm 8 jobs 730 ms · jest default 5,843 ms · vitest 5.1.2 18,681 ms.
 Not comparable with the CT 203 table above (different machine). On the same machine, interleaved A/B runs put v0.8.0 at about 1.3–1.5× v0.7.0 per trivial file: the cost of jest's per-file environment.
+
+## v0.15.0 — project-shaped corpora (rbm4, 2026-12-08)
+
+`bench/setup-real.sh DIR` installs node 22 and pinned jest 29.7.0, babel-jest 29.7.0, jest-environment-jsdom 29.7.0,
+@babel/core 7, @babel/preset-env 7, vitest 4.1.4, vite 8.0.8, happy-dom 20.9.0. `bench/gen-real.py 200 DIR/js` writes
+three corpora of 200 test files (fixed seed). `bench/bench-real.py DIR` runs each scenario 3 times (60 s cap per run),
+records wall clock, exit codes and the passed-test count of every run.
+
+| Scenario | median | runs | passed |
+|---|---|---|---|
+| node: jest 29.7 --maxWorkers=4 | 2,088 ms | 2088, 1994, 2090 | 4000 ×3 |
+| node: matest jest --maxWorkers=4 | 642 ms | 635, 651, 642 | 4000 ×3 |
+| node: jest 29.7 --runInBand | 4,847 ms | 4847, 4886, 4811 | 4000 ×3 |
+| node: matest jest --runInBand | 1,355 ms | 1332, 1355, 1388 | 4000 ×3 |
+| web: jest 29.7 --maxWorkers=4 (babel-jest + jsdom) | 2,578 ms | 2553, 2578, 2672 | 2000 ×3 |
+| web: matest jest --maxWorkers=4 | 1,332 ms | 1343, 1307, 1332 | 2000 ×3 |
+| vite: vitest 4.1 run --maxWorkers=4 (TS, vi.mock, happy-dom) | 8,415 ms | 8415, 8407, 8436 | 2000 ×3 |
+| vite: matest vitest --maxWorkers=4 | 998 ms | 987, 998, 1008 | 2000 ×3 |
+
+Load average 1.41 at the start and 3.62 at the end (shared VM). Not shown here: the real private codebases, which are
+not published; on them matest is verified for identical outcomes, not benchmarked.

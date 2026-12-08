@@ -66,7 +66,38 @@ with jsdom (433 test files): every test had the same outcome as under jest, and 
 
 **Not yet:** `jest.mock` in native ESM test files (experimental in jest itself). A project that relies on it keeps jest for it.
 
-## ~10× faster than jest at equal parallelism
+## A drop-in for vitest
+
+`matest vitest` runs a vitest project: the project's own vite does the transforming and resolving (plugins such
+as plugin-vue, aliases, TypeScript, `import.meta.env`) with vitest's own mock-hoisting plugin, and matest runs the
+modules. `vi.mock` (factories, `importOriginal`, `__mocks__`, automocks), `vi.hoisted`, `vi.importActual`,
+`vi.stubGlobal`/`vi.stubEnv`, fake timers (vitest's defaults), `vi.waitFor`, vitest's `mockReset` semantics,
+`toHaveBeenCalledOnce`/`toBeTypeOf` and friends, happy-dom/jsdom through vitest's own environments, and a fresh
+module graph per test file. Checked on a private Vue 3 + TypeScript app (vitest 4.1, happy-dom, 69 test files,
+1,122 tests): every test had the same outcome as under vitest (`conformance/vitest-compat.sh`).
+Not yet: vitest coverage, snapshots in vitest's format, browser mode, workspaces.
+
+## Faster than jest and vitest on project-shaped code
+
+`bench/gen-real.py` generates three corpora shaped like the private codebases above (200 test files each): **node**
+(CommonJS, each file requires a chain of modules from a 300-module graph and mocks 3 with `jest.mock` factories, 20
+async tests), **web** (babel-jest transform + jsdom, DOM building and events), **vite** (vitest: TypeScript, `vi.mock`
++ `vi.hoisted`, a quarter of the files under happy-dom). Every run of every scenario passed the same number of tests
+under both runners (4,000 / 2,000 / 2,000). rbm4 (a shared 10-core VM), node 22.23, 2026-12-08, median of 3:
+
+| Corpus | Workers | jest 29.7 / vitest 4.1 | `matest` | Speed-up |
+|---|---|---|---|---|
+| node (`jest.mock`, module chains) | 4 | 2,088 ms | **642 ms** | 3.3× |
+| node | in band | 4,847 ms | **1,355 ms** | 3.6× |
+| web (babel-jest + jsdom) | 4 | 2,578 ms | **1,332 ms** | 1.9× |
+| vite (vitest: TS, `vi.mock`, happy-dom) | 4 | 8,415 ms | **998 ms** | 8.4× |
+
+Reproduce: `bench/setup-real.sh DIR` (pinned tools), `bench/gen-real.py 200 DIR/js`, `MATEST=./matest bench/bench-real.py DIR`.
+One run on a shared machine (its load went from 1.4 to 3.6 during the minute of runs); the corpora are synthetic, so
+real suites whose time goes into the tests themselves gain less. The jest-flavoured and vitest-flavoured corpora both
+keep each runner's transform cache warm across the 3 runs.
+
+## ~10× faster than jest on trivial tests
 
 v0.8.0 (jest drop-in runtime), 200 JavaScript test files × 10 trivial tests, median of 3 runs on a shared 10-core Linux VM (rbm4, 2026-12-08, one run; node startup alone 160 ms there):
 

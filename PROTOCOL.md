@@ -106,6 +106,8 @@ One JSON object per line on stdout, each with `"event"`:
 
 Events from files running in parallel interleave; consumers key on `path`/`id`.
 
+v0.2 granularity: events are emitted as each *file* finishes (failures as `test_end`, then `file_end`), not as each test finishes. `run_start` carries `files`, `executor`, `seed`.
+
 ## A5. Exit codes (cli-output §2)
 
 | Code | Meaning | `error.type` (when an error body is emitted) |
@@ -150,7 +152,7 @@ Events from files running in parallel interleave; consumers key on `path`/`id`.
 
 `srcs` is per-suite adapter input (for MFL: the sources concatenated with each
 test file, as the existing `machin test <srcs...> <test>` invocation does).
-Adapters MAY define further suite keys under `lang`-prefixed names.
+Adapters MAY define further suite keys: the C adapter reads `cflags` and `ldflags` (and `srcs` are the `.c` files linked with the test file). `adapter` overrides the built-in adapter command.
 
 ## A7. Cache (conservative v0)
 
@@ -217,7 +219,7 @@ Exit `0`. If the file cannot be parsed, exit `80` with a cli-output error body.
 ## B3. `run` and the framed stream
 
 The adapter MUST write its events to the original stdout, one per line, each
-prefixed by the literal sentinel `@@matest ` followed by a JSON object:
+prefixed by the literal sentinel `@@matest ` followed by a JSON object. A frame SHOULD be preceded by a newline, so test output without a trailing newline cannot swallow it:
 
 ```
 @@matest {"event":"hello","protocol":"0.1","adapter":"matest-mfl","adapter_version":"a1b2c3d4e5f6"}

@@ -3,6 +3,7 @@
 set -e
 cd "$(dirname "$0")"
 printf 'func mfl_fw() { return base64_decode("%s") }\n' "$(base64 -w0 adapters/mfl/mtfw.src)" > src/gen_fw.src
+printf 'func c_hdr() { return base64_decode("%s") }\n' "$(base64 -w0 adapters/c/matest.h)" > src/gen_c.src
 machin encode src/*.src > matest.mfl
 machin build matest.mfl -o matest
 echo "built ./matest"

@@ -10,12 +10,15 @@ files unchanged); matest's own unit suite runs under matest; grange's six suites
 (915 assertions) pass.
 Not in M0: `--stream`, cache, shards, cell/colony executors, feedback/update/telemetry.
 
-## M1 — isolation + the other contract commands — v0.2.0
-- `--executor cell` (one jail per file; repo read-only, scratch tmpfs).
-- `feedback`, `update`, `telemetry` per their specs; static (musl) release builds.
-- C adapter (constructor-attribute registry) as the second language, proving the protocol is not MFL-shaped.
-- Golden adapter conformance suite (`conformance/`).
-- `--stream` NDJSON events; `why`.
+## M1 — isolation, second language, conformance — **v0.2.0**
+Shipped: `--executor cell` (one jail per file; repo read-only, scratch bind,
+no network); C adapter (`matest.h`, constructor registry, EXPECT/ASSERT, crash
+detection); `--stream`; `why`; `feedback` (relay-only variant of cli-feedback-spec);
+golden adapter conformance suite (`conformance/run.sh`, 34 checks over both
+adapters × both executors); grange's six suites also pass under cell.
+**Deferred to a decision, not forgotten:** `update` (cli-update-spec needs a
+public `/version` + artifact endpoint; the repo and releases are private today)
+and `telemetry` (needs a collector URL). Both are listed in `help-json` only once they exist.
 
 ## M2 — measured speed on pve2 203 — v0.3.0
 - Benchmark corpus generator + harness; runs on 203 only, ≤1 min per bench.

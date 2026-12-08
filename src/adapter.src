@@ -1,35 +1,48 @@
-// adapter — the built-in MFL adapter (PROTOCOL Part B). Invoked as
-//   matest adapter mfl list|run <file>        suite JSON in $MATEST_SUITE
-// Composes adapters/mfl/mtfw.src + suite srcs + the test file, runs it, and
-// relays framed events on stdout.
+// adapter — built-in adapters (PROTOCOL Part B). Invoked as
+//   matest adapter mfl|c list|run <file>        suite JSON in $MATEST_SUITE
+// Each builds the test program, runs it, and relays framed events on stdout.
 
-func frame(e) { println("@@matest " + replace(json(e), "\"etype\":", "\"type\":")) }
+func frame(e) { println("\n@@matest " + replace(json(e), "\"etype\":", "\"type\":")) }
+
+func ev_err(msg) { return Ev{"suite_error", "", "errored", "", "", 0, msg, "", 0, 0, "", "", "", ""} }
+func ev_plain(kind) { return Ev{kind, "", "", "", "", 0, "", "", 0, 0, "", "", "", ""} }
 
 func adapter_main(lang, verb, file) {
-    if lang != "mfl" {
+    if lang != "mfl" && lang != "c" {
         eprintln("unknown adapter: " + lang)
         exit(80)
     }
     suite := parse(env("MATEST_SUITE"), Suite{})
     if verb == "list" {
-        println("{\"protocol\":\"0.1\",\"adapter\":\"matest-mfl\",\"adapter_version\":\"" + matest_version() + "\",\"lang\":\"mfl\",\"dynamic\":true,\"granularity\":\"assertion\",\"tests\":[]}")
+        gran := "assertion"
+        if lang == "c" { gran = "test" }
+        println("{\"protocol\":\"0.1\",\"adapter\":\"matest-" + lang + "\",\"adapter_version\":\"" + matest_version() + "\",\"lang\":\"" + lang + "\",\"dynamic\":true,\"granularity\":\"" + gran + "\",\"tests\":[]}")
         exit(0)
     }
     if verb != "run" {
-        eprintln("usage: matest adapter mfl list|run <file>")
+        eprintln("usage: matest adapter mfl|c list|run <file>")
         exit(80)
     }
-    mfl_run(file, suite)
+    frame(Ev{"hello", "", "", "", "", 0, "", "", 0, 0, "matest-" + lang, matest_version(), "0.1", lang})
+    sd := env("MATEST_SCRATCH")
+    if sd == "" { sd = ".matest" }
+    mkdir(sd)
+    mkdir(sd + "/tmp")
+    tag := substr(sha256(file + str(now_ms()) + env("MATEST_SEED")), 0, 10)
+    base := sd + "/tmp/" + tag
+    bin := base + ".bin"
+    junk := base + ".*"
+    ok := false
+    if lang == "mfl" { ok = build_mfl(file, suite, base, bin) } else { ok = build_c(file, suite, sd + "/tmp", bin) }
+    if ok { run_built(bin, suite) }
+    cleanup(junk)
+    frame(ev_plain("done"))
     exit(0)
 }
 
-func mfl_run(file, suite) {
-    frame(Ev{"hello", "", "", "", "", 0, "", "", 0, 0, "matest-mfl", matest_version(), "0.1", "mfl"})
-    mkdir(".matest")
-    mkdir(".matest/tmp")
-    tag := substr(sha256(file + str(now_ms()) + env("MATEST_SEED")), 0, 10)
-    fwp := ".matest/tmp/" + tag + ".fw.src"
-    prog := ".matest/tmp/" + tag + ".mfl"
+func build_mfl(file, suite, base, bin) {
+    fwp := base + ".fw.src"
+    prog := base + ".mfl"
     write_file(fwp, mfl_fw())
     mach := env("MACHIN")
     if mach == "" { mach = "machin" }
@@ -38,28 +51,53 @@ func mfl_run(file, suite) {
     cmd = cmd + " " + sh_q(file) + " > " + sh_q(prog)
     code, out, err := exec(cmd)
     if code != 0 {
-        frame(Ev{"suite_error", "", "errored", "", "", 0, "compose failed: " + tail_str(err, 800), "", 0, 0, "", "", "", ""})
-        cleanup(fwp, prog)
-        frame(Ev{"done", "", "", "", "", 0, "", "", 0, 0, "", "", "", ""})
-        return
+        frame(ev_err("compose failed: " + tail_str(err, 800)))
+        return false
     }
+    // Build then run (not `machin run`): inside a cell jail /tmp is noexec, while
+    // the scratch bind is executable.
+    code, out, err = exec(mach + " build " + sh_q(prog) + " -o " + sh_q(bin))
+    if code != 0 {
+        frame(ev_err("build failed: " + tail_str(err, 800)))
+        return false
+    }
+    return true
+}
+
+func build_c(file, suite, tmpdir, bin) {
+    write_file(tmpdir + "/matest.h", c_hdr())
+    cc := env("CC")
+    if cc == "" { cc = "cc" }
+    cmd := cc + " -O0 -g -I" + sh_q(tmpdir) + " " + suite.cflags + " -o " + sh_q(bin) + " " + sh_q(file)
+    for _, s := range glob_all(suite.srcs) { cmd = cmd + " " + sh_q(s) }
+    cmd = cmd + " " + suite.ldflags
+    code, out, err := exec(cmd)
+    if code != 0 {
+        frame(ev_err("compile failed: " + tail_str(err, 1200)))
+        return false
+    }
+    return true
+}
+
+func run_built(bin, suite) {
     limit := parse_int(env("MATEST_FILE_TIMEOUT_S"))
     if limit <= 0 { limit = 120 }
     envs := ""
     for _, k := range keys(suite.env) { envs = envs + k + "=" + sh_q(suite.env[k]) + " " }
-    code, out, err = exec(envs + "timeout " + str(limit) + " " + mach + " run " + sh_q(prog))
+    code, out, err := exec(envs + "timeout " + str(limit) + " " + sh_q(bin_path(bin)))
     print(out)
-    if has_summary(out) == false {
-        msg := "no test_summary (exit " + str(code) + ")"
+    if !contains(out, "\"event\":\"summary\"") {
+        msg := "no summary (exit " + str(code) + ")"
         if code == 124 { msg = "timeout after " + str(limit) + "s" }
-        frame(Ev{"suite_error", "", "errored", "", "", 0, msg + ": " + tail_str(err, 800), "", 0, 0, "", "", "", ""})
+        frame(ev_err(msg + ": " + tail_str(err, 800)))
     }
-    cleanup(fwp, prog)
-    frame(Ev{"done", "", "", "", "", 0, "", "", 0, 0, "", "", "", ""})
 }
 
-func has_summary(out) { return contains(out, "\"event\":\"summary\"") }
+func cleanup(pat) {
+    c, o, e := exec("rm -f " + pat)
+}
 
-func cleanup(a, b) {
-    c, o, e := exec("rm -f " + sh_q(a) + " " + sh_q(b))
+func bin_path(b) {
+    if has_prefix(b, "/") { return b }
+    return "./" + b
 }

@@ -4,12 +4,13 @@ A language-agnostic, agent-first test orchestrator, written in [machin](https://
 It runs each test file through a per-language adapter and returns **one JSON verdict** on stdout, with a
 runnable `repro` for every failure.
 
-**Status: v0.1.0 — MFL adapter, local executor.** See [docs/ROADMAP.md](docs/ROADMAP.md).
+**Status: v0.2.0 — MFL + C adapters, local and cell executors.** See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ```sh
 ./build.sh                       # needs machin + a C compiler -> ./matest
 matest init                      # writes matest.json
 matest list
+matest run --executor cell      # one jail per file (needs cell on PATH)
 matest run --human               # JSON on stdout, progress + failures on stderr
 matest guide                     # the embedded manual (JSON)
 ```
@@ -20,4 +21,7 @@ Exit codes: `0` green · `90` tests failed/errored · `92` nothing matched · `8
 - [Vision](docs/VISION.md) · [North star](docs/NORTH-STAR.md) · [Roadmap](docs/ROADMAP.md)
 - Example config for a real project: [examples/grange.matest.json](examples/grange.matest.json)
 
-Not yet built (and not advertised by `help-json`): cell/colony executors, cache, shards, streaming, feedback/update/telemetry, C/JS/PHP adapters.
+C tests: `#include "matest.h"` (printed by the adapter into the scratch dir), `MT_TEST(name) { MT_EXPECT_EQ_INT(a, b); }`; suite keys `srcs`, `cflags`, `ldflags`.
+Verify a build: `conformance/run.sh ./matest`.
+
+Not yet built (and not advertised by `help-json`): colony executor, cache, shards, update, telemetry, JS/PHP adapters.

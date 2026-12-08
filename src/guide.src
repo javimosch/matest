@@ -2,14 +2,16 @@
 
 func help_json() {
     return "{\"version\":\"" + matest_version() + "\",\"output\":\"json\",\"commands\":{" +
-        "\"run\":{\"args\":[\"[paths...]\"],\"flags\":[\"--filter <id|glob>\",\"--seed <n>\",\"--jobs <n>\",\"--timeout-ms <n>\",\"--config <file>\",\"--executor local\",\"--human\"],\"auth\":false}," +
+        "\"run\":{\"args\":[\"[paths...]\"],\"flags\":[\"--filter <id|glob>\",\"--seed <n>\",\"--jobs <n>\",\"--timeout-ms <n>\",\"--config <file>\",\"--executor local|cell\",\"--human\",\"--stream\"],\"auth\":false}," +
         "\"list\":{\"args\":[\"[paths...]\"],\"flags\":[\"--config <file>\"],\"auth\":false}," +
+        "\"why\":{\"args\":[\"<test-id>\"],\"flags\":[],\"auth\":false}," +
+        "\"feedback\":{\"args\":[\"<message>\"],\"flags\":[\"--kind bug|idea|praise|note\",\"--context <text>\"],\"auth\":false}," +
         "\"init\":{\"args\":[],\"flags\":[],\"auth\":false}," +
         "\"guide\":{\"args\":[],\"flags\":[],\"auth\":false}," +
         "\"help-json\":{\"args\":[],\"flags\":[],\"auth\":false}," +
         "\"version\":{\"args\":[],\"flags\":[],\"auth\":false}}," +
-        "\"exit_codes\":{\"0\":\"all tests passed\",\"80\":\"invalid arguments or config\",\"90\":\"one or more tests failed or errored\",\"92\":\"no tests matched\",\"100\":\"executor unavailable\",\"110\":\"internal or adapter protocol violation\"}," +
-        "\"env\":[\"MACHIN\",\"MATEST_FILE_TIMEOUT_S\"]}"
+        "\"exit_codes\":{\"0\":\"all tests passed\",\"80\":\"invalid arguments or config\",\"90\":\"one or more tests failed or errored\",\"92\":\"no tests matched\",\"100\":\"executor unavailable (cell missing)\",\"110\":\"internal or adapter protocol violation\"}," +
+        "\"env\":[\"MACHIN\",\"CC\",\"MATEST_FILE_TIMEOUT_S\",\"FEEDBACK_RELAY\"]}"
 }
 
 func guide_json() {
@@ -18,7 +20,7 @@ func guide_json() {
         "\"loop\":[\"matest init\",\"matest list\",\"matest run\",\"read tests[] on exit 90\",\"run tests[].repro\",\"fix\",\"matest run\"]," +
         "\"concepts\":{\"exit_90\":\"tests failed; the result document is on stdout and is the answer, do not retry\",\"exit_92\":\"nothing matched; never a silent green\",\"granularity\":\"the MFL adapter reports one test per assertion name; duplicates get ' #n'\",\"ids\":\"t_<8 hex> of sha256(file NUL name)\"}," +
         "\"commands\":{\"run\":\"matest run [paths] [--filter id|glob] [--seed n] [--jobs n] [--timeout-ms n] [--human]\",\"list\":\"matest list [paths]\",\"init\":\"write a matest.json skeleton\"}," +
-        "\"examples\":[{\"goal\":\"run everything\",\"do\":\"matest run\"},{\"goal\":\"re-run one failure\",\"do\":\"the repro string in tests[]\"}]," +
-        "\"gotchas\":[\"stdout is data only; progress is on stderr\",\"MFL adapter needs `machin` on PATH (or $MACHIN)\",\"--executor cell, caching, shards: not in this build\"]," +
+        "\"adapters\":{\"mfl\":\"drop-in replacement for framework/test.src; one result per assertion\",\"c\":\"include matest.h (provided); MT_TEST(name) {...}, MT_EXPECT_*/MT_ASSERT_*; suite keys srcs, cflags, ldflags\"},\"examples\":[{\"goal\":\"run everything\",\"do\":\"matest run\"},{\"goal\":\"re-run one failure\",\"do\":\"the repro string in tests[]\"}]," +
+        "\"gotchas\":[\"stdout is data only; progress is on stderr\",\"MFL adapter needs `machin` on PATH (or $MACHIN); the C adapter needs cc (or $CC) and a test file that includes matest.h\",\"--stream emits events as each file finishes, not as each test finishes\",\"update, telemetry, caching, shards, colony executor: not in this build\"]," +
         "\"version\":\"" + matest_version() + "\",\"see_also\":[\"PROTOCOL.md\",\"docs/ROADMAP.md\"]}"
 }

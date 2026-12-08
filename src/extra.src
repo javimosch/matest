@@ -1,0 +1,48 @@
+// extra — feedback (cli-feedback-spec, relay-only variant), why, last-result store.
+
+type FbBody struct { app string  version string  kind string  message string  context string  reporter string  id string }
+
+func cmd_feedback(a) {
+    pos := positionals(a)
+    if len(pos) == 0 { fail_exit(80, "invalid_arguments", "usage: matest feedback \"<message>\" [--kind bug|idea|praise|note] [--context TEXT]", []string{}, false) }
+    kind := flag_val(a, "--kind")
+    if kind == "" { kind = "note" }
+    if kind != "bug" && kind != "idea" && kind != "praise" && kind != "note" { fail_exit(85, "invalid_argument_value", "--kind must be bug|idea|praise|note", []string{}, false) }
+    relay := env("FEEDBACK_RELAY")
+    if relay == "" { relay = "https://feedback.intrane.fr" }
+    if relay == "off" {
+        println("{\"ok\":true,\"data\":{\"id\":\"\",\"stored\":0,\"relayed\":0}}")
+        return
+    }
+    who := env("USER")
+    if who == "" { who = "agent" }
+    id := to_hex(rand_bytes(16))
+    body := json(FbBody{"matest", matest_version(), kind, pos[0], flag_val(a, "--context"), who, id})
+    st, rb, er := http_request("POST", relay + "/v1/feedback", []string{"Content-Type: application/json"}, body)
+    if er != "" || st < 200 || st >= 300 {
+        // never-fail contract: report, exit with the external-class code
+        println("{\"ok\":false,\"error\":{\"code\":100,\"type\":\"relay_unreachable\",\"message\":\"feedback relay did not accept the submission\",\"recoverable\":true,\"suggestions\":[\"retry later\"]}}")
+        eprintln("matest: feedback not delivered (" + er + " status " + str(st) + ")")
+        exit(100)
+    }
+    println("{\"ok\":true,\"data\":{\"id\":\"" + id + "\",\"stored\":0,\"relayed\":1}}")
+}
+
+func cmd_why(a) {
+    pos := positionals(a)
+    if len(pos) == 0 { fail_exit(80, "invalid_arguments", "usage: matest why <test-id>", []string{"matest run"}, false) }
+    if !file_exists(".matest/last.json") { fail_exit(92, "not_found", "no previous run recorded (.matest/last.json)", []string{"matest run"}, false) }
+    r := parse(read_file(".matest/last.json"), Result{})
+    for _, t := range r.tests {
+        if t.id == pos[0] {
+            println("{\"ok\":true,\"run_id\":\"" + r.run_id + "\",\"test\":" + fix(json(t)) + ",\"cache\":\"not available in this build\"}")
+            return
+        }
+    }
+    fail_exit(92, "not_found", "no failed test " + pos[0] + " in the last run (passing tests are not recorded)", []string{"matest run"}, false)
+}
+
+func save_last(doc) {
+    mkdir(".matest")
+    write_file(".matest/last.json", doc)
+}

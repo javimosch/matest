@@ -1,0 +1,9 @@
+func main() {
+    assert_eq_int(1 + 1, 2, "adds")
+    assert_eq_int(1 + 1, 3, "wrong sum")
+    assert_eq_str("a", "a", "adds")
+    assert(1 == 2, "truth")
+    println("noise")
+    test_summary()
+
+}

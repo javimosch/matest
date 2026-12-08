@@ -6,7 +6,7 @@ type MtEv struct { event string  name string  status string  expected string  ac
 var test_pass = 0
 var test_fail = 0
 
-func mt_frame(e) { println("@@matest " + json(e)) }
+func mt_frame(e) { println("\n@@matest " + json(e)) }
 
 func assert(cond, msg) {
     if cond {

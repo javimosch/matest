@@ -9,12 +9,22 @@ func sel_match(filt, id, name) {
 
 // run_file executes one test file through its adapter -> (FileRes, []TestRes).
 // Only failed/errored tests are returned; passes are counted.
-func run_file(path, suite, seed, tmo, self, filt) {
+func run_file(path, suite, seed, tmo, self, filt, ex, stage) {
     t0 := now_ms()
     adapter := suite.adapter
     if adapter == "" { adapter = sh_q(self) + " adapter " + suite.lang }
-    cmd := "MATEST_SUITE=" + sh_q(json(suite)) + " MATEST_SEED=" + str(seed) + " MATEST_TIMEOUT_MS=" + str(tmo) + " MATEST_FILTER=" + sh_q(filt) + " MATEST_PROTOCOL=0.1 " + adapter + " run " + sh_q(path)
+    envp := "MATEST_SUITE=" + sh_q(json(suite)) + " MATEST_SEED=" + str(seed) + " MATEST_TIMEOUT_MS=" + str(tmo) + " MATEST_FILTER=" + sh_q(filt) + " MATEST_PROTOCOL=0.1 "
+    cmd := envp + adapter + " run " + sh_q(path)
+    scratch := ""
+    if ex == "cell" {
+        sc, so, se := exec("mktemp -d")
+        scratch = trim(so)
+        inner := "/mt/matest adapter " + suite.lang
+        if suite.adapter != "" { inner = suite.adapter }
+        cmd = envp + "cell run --quiet --no-audit --net none --workdir /work --bind " + sh_q(env("PWD")) + ":/work:ro --bind " + sh_q(scratch) + ":/scratch:rw --bind " + sh_q(stage) + ":/mt:ro --env MATEST_SUITE --env MATEST_SEED --env MATEST_TIMEOUT_MS --env MATEST_FILTER --env MATEST_PROTOCOL --env-set MACHIN=/mt/machin --env-set MATEST_SCRATCH=/scratch --env-set TMPDIR=/tmp -- " + inner + " run " + sh_q(path)
+    }
     code, out, err := exec(cmd)
+    if scratch != "" { rc, ro, re := exec("rm -rf " + sh_q(scratch)) }
     fr := FileRes{path, suite.lang, suite.name, "passed", 0, false, 0, 0, 0, 0, 0, 0, "", ""}
     tests := []TestRes{}
     seen := make(map[string]int)
@@ -31,7 +41,7 @@ func run_file(path, suite, seed, tmo, self, filt) {
             helloed = true
             if e.protocol != "0.1" {
                 fr.errored = fr.errored + 1
-                tests = append(tests, bad_test(path, seed, "adapter_protocol", "protocol mismatch: adapter speaks " + e.protocol))
+                tests = append(tests, bad_test(path, seed, ex, "adapter_protocol", "protocol mismatch: adapter speaks " + e.protocol))
             }
         }
         if e.event == "test_end" {
@@ -48,7 +58,7 @@ func run_file(path, suite, seed, tmo, self, filt) {
                     if e.status == "failed" { fr.failed = fr.failed + 1 } else { fr.errored = fr.errored + 1 }
                     msg := "expected " + e.expected + ", got " + e.actual
                     if e.message != "" { msg = e.message }
-                    tests = append(tests, TestRes{id, path, nm, e.status, e.ms, TErr{msg, e.expected, e.actual, e.location, "assertion"}, repro_cmd(path, id, seed)})
+                    tests = append(tests, TestRes{id, path, nm, e.status, e.ms, TErr{msg, e.expected, e.actual, e.location, "assertion"}, repro_cmd(path, id, seed, ex)})
                 } else if e.status == "skipped" {
                     fr.skipped = fr.skipped + 1
                 } else {
@@ -58,13 +68,13 @@ func run_file(path, suite, seed, tmo, self, filt) {
         }
         if e.event == "suite_error" {
             fr.errored = fr.errored + 1
-            tests = append(tests, bad_test(path, seed, "suite_error", e.message))
+            tests = append(tests, bad_test(path, seed, ex, "suite_error", e.message))
         }
         if e.event == "done" { done = true }
     }
     if !helloed || !done {
         fr.errored = fr.errored + 1
-        tests = append(tests, bad_test(path, seed, "adapter_crash", "adapter exited " + str(code) + " before done; stderr: " + tail_str(err, 600)))
+        tests = append(tests, bad_test(path, seed, ex, "adapter_crash", "adapter exited " + str(code) + " before done; stderr: " + tail_str(err, 600)))
     }
     if fr.failed > 0 || fr.errored > 0 {
         fr.status = "failed"
@@ -75,24 +85,24 @@ func run_file(path, suite, seed, tmo, self, filt) {
     return fr, tests
 }
 
-func bad_test(path, seed, etype, msg) {
+func bad_test(path, seed, ex, etype, msg) {
     id := test_id(path, "<file>")
-    return TestRes{id, path, "<file>", "errored", 0, TErr{msg, "", "", "", etype}, "matest run " + sh_q(path) + " --seed " + str(seed) + " --executor local"}
+    return TestRes{id, path, "<file>", "errored", 0, TErr{msg, "", "", "", etype}, "matest run " + sh_q(path) + " --seed " + str(seed) + " --executor " + ex}
 }
 
-func repro_cmd(path, id, seed) {
-    return "matest run " + sh_q(path) + " --filter " + id + " --seed " + str(seed) + " --executor local"
+func repro_cmd(path, id, seed, ex) {
+    return "matest run " + sh_q(path) + " --filter " + id + " --seed " + str(seed) + " --executor " + ex
 }
 
 // worker: pulls file indices off jobc until a negative sentinel. (Channels are
 // unbounded, so concurrency is bounded by the number of workers, not by a semaphore.)
 type Outcome struct { idx int  fr FileRes  tests []TestRes }
 
-func worker(jobc, resc, paths, suites, seed, tmo, self, filt) {
+func worker(jobc, resc, paths, suites, seed, tmo, self, filt, ex, stage) {
     for {
         i := <-jobc
         if i < 0 { break }
-        fr, ts := run_file(paths[i], suites[i], seed, tmo, self, filt)
+        fr, ts := run_file(paths[i], suites[i], seed, tmo, self, filt, ex, stage)
         resc <- Outcome{i, fr, ts}
     }
 }

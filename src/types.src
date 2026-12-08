@@ -1,6 +1,6 @@
 // types — config, protocol events and the result document.
 
-type Suite struct { name string  lang string  tests []string  srcs []string  env map[string]string  adapter string }
+type Suite struct { name string  lang string  tests []string  srcs []string  env map[string]string  adapter string  cflags string  ldflags string }
 type Config struct { version string  suites []Suite  timeout_ms int  jobs int }
 
 type Ev struct { event string  name string  status string  expected string  actual string  ms int  message string  location string  passed int  failed int  adapter string  adapter_version string  protocol string  lang string }

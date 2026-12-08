@@ -47,3 +47,23 @@ MATEST=/path/to/matest python3 bench/bench.py /path/to/corpus --reps 3 --tools /
   cause was every C adapter sharing one `matest.h` (fixed: per-run include dir).
   Not reproduced locally with 60 files, and a 4-job rerun passed; not proven.
 - `--executor cell` required `machin` even for a C-only suite (fixed in v0.3.0).
+
+## JS, like-for-like (v0.5.0, same CT 203, same 200 files × 10 tests, 4 jobs)
+
+| Scenario | median | runs (ms) |
+|---|---|---|
+| matest JS adapter, local (one `node` per file) | **1656 ms** | 1665 / 1624 / 1656 |
+| matest JS adapter, `--executor cell` (one jail per file) | 2303 ms | 2254 / 2313 / 2303 |
+| jest 30.5.2 | 1319 ms | 1441 / 1311 / 1319 |
+| vitest 5.1.2 | 4019 ms | 4019 / 3989 / 4031 |
+| bare `node -e 0` | 21 ms | 21 / 26 / 18 |
+
+Honest reading: **matest is ~25% slower than jest here and ~2.4× faster than
+vitest**, on trivial tests where startup dominates. It spawns a fresh `node` per
+file (21 ms floor + module load ≈ 33 ms/file ÷ 4 jobs ≈ 1.65 s), which is exactly
+the hermetic-per-file model; jest amortizes node startup across long-lived workers
+and keeps a transform cache (its 3 runs include that cache warming). The
+cell row buys real per-file isolation (own pid/mount/net namespaces) for ≈ 3 ms
+per file. Not claimed: that matest beats jest. An opt-in **warm worker** (one node
+process serving many files) would remove the per-file startup but trades away the
+isolation, so it is a roadmap item, not a default.

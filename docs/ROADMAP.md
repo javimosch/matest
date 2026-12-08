@@ -32,8 +32,14 @@ latency, measured in a spike, rules out a pod per file); results merged from job
 logs; `conformance/colony.sh` proves a colony run reports the same tests as a local run.
 Precondition: the repo at the same path on every node (shared mount); no repo sync yet.
 
-## M4 — JS adapter — v0.5.0
-ESM, Jest-compatible core, warm worker mode; benchmarked against Vitest on the M2 corpus.
+## M4 — JS adapter — **v0.5.0**
+`lang: js`: a self-contained Jest-compatible core (describe/it/test + skip/todo/each,
+hooks, `expect` with `.not`/`.resolves`/`.rejects`, `jest.fn`/`spyOn`), embedded in the
+binary, run with node per file (works under local, cell and colony — node's directory is
+bound read-only into jails). Not implemented: module mocks, fake timers, jsdom,
+snapshots, `.only`. Benchmarked like-for-like in [BENCH.md](BENCH.md): ≈25% slower
+than jest, ≈2.4× faster than vitest on 200 trivial files; **no speed win over jest is claimed**.
+Idea, not scheduled: opt-in warm node worker (trades per-file isolation for startup).
 
 ## M5 — PHP adapter, watch mode — v0.6.0
 PHP adapter; `watch` via the daemon spec (`serve`/`daemon`/`/_health`).

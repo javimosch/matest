@@ -1,6 +1,6 @@
 // matest — language-agnostic, agent-first test orchestrator. See docs/ and PROTOCOL.md.
 
-func matest_version() { return "0.14.0" }
+func matest_version() { return "0.14.1" }
 
 func fix(s) { return replace(s, "\"etype\":", "\"type\":") }
 
@@ -28,7 +28,7 @@ func has_flag(a, name) {
 func positionals(a) {
     out := []string{}
     valued := make(map[string]bool)
-    for _, k := range []string{"--filter", "--seed", "--jobs", "--timeout-ms", "--config", "--executor", "--kind", "--context", "--shard", "--shards", "--deadline-ms", "--interval-ms", "--max-runs", "--jest-config", "--coverage-dir", "--coverage-provider"} { valued[k] = true }
+    for _, k := range []string{"--filter", "--seed", "--jobs", "--timeout-ms", "--config", "--executor", "--kind", "--context", "--shard", "--shards", "--deadline-ms", "--interval-ms", "--max-runs", "--jest-config", "--coverage-dir", "--coverage-provider", "--coverage-reporter"} { valued[k] = true }
     i := 1
     while i < len(a) {
         x := a[i]
@@ -44,7 +44,7 @@ func positionals(a) {
 
 // coverage_report merges the per-process V8 coverage of this run (JS suites), prints the text table
 // on stderr, writes coverage-summary.json and checks the jest coverageThreshold -> (json, failed).
-func coverage_report(c, dir, run, outd) {
+func coverage_report(c, dir, run, outd, a) {
     sd := env("MATEST_SCRATCH")
     if sd == "" { sd = ".matest" }
     mkdir(sd + "/tmp")
@@ -54,6 +54,17 @@ func coverage_report(c, dir, run, outd) {
     if node == "" { node = "node" }
     envs := "MATEST_COVERAGE_DIR=" + sh_q(dir) + " MATEST_COV_RUN=" + sh_q(run) + " "
     if outd != "" { envs = envs + "MATEST_COVERAGE_OUT=" + sh_q(outd) + " " }
+    // --coverage-reporter may repeat (jest's --coverageReporters)
+    reps := ""
+    i := 0
+    while i + 1 < len(a) {
+        if a[i] == "--coverage-reporter" {
+            if reps != "" { reps = reps + "," }
+            reps = reps + a[i + 1]
+        }
+        i = i + 1
+    }
+    if reps != "" { envs = envs + "MATEST_COVERAGE_REPORTERS=" + sh_q(reps) + " " }
     for _, su := range c.suites {
         if su.name == "jest" || (has_prefix(su.name, "jest:") && !contains(envs, "MATEST_JEST=")) {
             envs = envs + "MATEST_JEST=" + sh_q(su.env["MATEST_JEST"]) + " MATEST_JEST_CONFIG=" + sh_q(su.env["MATEST_JEST_CONFIG"]) + " "
@@ -85,7 +96,7 @@ func jest_args(r) {
             v = substr(x, len(k) + 1, len(x))
             has_v = true
         }
-        takes := k == "-t" || k == "--testNamePattern" || k == "-w" || k == "--maxWorkers" || k == "--testPathPattern" || k == "--testPathPatterns" || k == "--testTimeout" || k == "-c" || k == "--config" || k == "--seed" || k == "--coverageDirectory" || k == "--coverageProvider"
+        takes := k == "-t" || k == "--testNamePattern" || k == "-w" || k == "--maxWorkers" || k == "--testPathPattern" || k == "--testPathPatterns" || k == "--testTimeout" || k == "-c" || k == "--config" || k == "--seed" || k == "--coverageDirectory" || k == "--coverageProvider" || k == "--coverageReporters"
         if takes && !has_v && i + 1 < len(r) {
             v = r[i + 1]
             i = i + 1
@@ -114,6 +125,9 @@ func jest_args(r) {
             o = append(o, v)
         } else if k == "--coverage" || k == "--collectCoverage" {
             if v != "false" { o = append(o, "--coverage") } else { o = append(o, "--no-coverage") }
+        } else if k == "--coverageReporters" {
+            o = append(o, "--coverage-reporter")
+            o = append(o, v)
         } else if k == "--coverageDirectory" {
             o = append(o, "--coverage-dir")
             o = append(o, v)
@@ -432,7 +446,7 @@ func cmd_run(a) {
     cov_doc := ""
     cov_fail := false
     if cov {
-        cov_doc, cov_fail = coverage_report(c, cov_dir, cov_run, flag_val(a, "--coverage-dir"))
+        cov_doc, cov_fail = coverage_report(c, cov_dir, cov_run, flag_val(a, "--coverage-dir"), a)
     }
     r := Result{ok, "0.1", "matest", "r_" + substr(sha256(str(t0) + str(seed)), 0, 12), seed, ex, s, frs, tests}
     doc := fix(json(r))

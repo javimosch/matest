@@ -11046,9 +11046,9 @@ async function coverageReport() {
   for (const p of Object.keys(sums)) summary[p] = sums[p];
   // coverageReporters: jest's default is clover, json, lcov, text. matest writes json-summary always,
   // lcov (lcov.info + lcov-report/ html), lcovonly, html and text; others are reported as skipped.
-  const reporters = (cfg && cfg.coverageReporters) || ['clover', 'json', 'lcov', 'text'];
+  const reporters = process.env.MATEST_COVERAGE_REPORTERS ? process.env.MATEST_COVERAGE_REPORTERS.split(',') : (cfg && cfg.coverageReporters) || ['clover', 'json', 'lcov', 'text'];
   const rnames = reporters.map((r) => (Array.isArray(r) ? r[0] : r));
-  const explicit = !!(cfg && cfg.coverageReporters);
+  const explicit = !!(process.env.MATEST_COVERAGE_REPORTERS || (cfg && cfg.coverageReporters));
   writeFileSync(join(outDir, 'coverage-summary.json'), JSON.stringify(summary));
   // reporters run in the configured order, like jest: istanbul's html reporter (also inside 'lcov') sets pct
   // to 0 on every empty non-root node's cached summary, which the reporters after it then print
@@ -11058,13 +11058,18 @@ async function coverageReport() {
     if (r === 'lcov' || r === 'html') writeHtml(r === 'html' ? outDir : join(outDir, 'lcov-report'), files, sums, total, root, writeFileSync, mkdirSync);
     if (r === 'json') writeFileSync(join(outDir, 'coverage-final.json'), jsonText(files));
     if (r === 'clover') writeFileSync(join(outDir, 'clover.xml'), cloverText(files, sums, total, zeroEmpty));
+    if (r === 'teamcity') {
+      // istanbul-reports teamcity: printed (stdout under jest; stderr here, stdout carries matest's JSON)
+      const kv = (v, k) => `##teamcity[buildStatisticValue key='${k}' value='${v}']`;
+      process.stderr.write(['', "##teamcity[blockOpened name='Code Coverage Summary']", kv(total.statements.covered, 'CodeCoverageAbsBCovered'), kv(total.statements.total, 'CodeCoverageAbsBTotal'), kv(total.branches.covered, 'CodeCoverageAbsRCovered'), kv(total.branches.total, 'CodeCoverageAbsRTotal'), kv(total.functions.covered, 'CodeCoverageAbsMCovered'), kv(total.functions.total, 'CodeCoverageAbsMTotal'), kv(total.lines.covered, 'CodeCoverageAbsLCovered'), kv(total.lines.total, 'CodeCoverageAbsLTotal'), "##teamcity[blockClosed name='Code Coverage Summary']", ''].join('\n'));
+    }
     if (r === 'cobertura') writeFileSync(join(outDir, 'cobertura-coverage.xml'), coberturaText(files, sums, total, process.cwd(), zeroEmpty));
     if ((r === 'lcov' || r === 'html') && !zeroEmpty) {
       zeroEmpty = true;
       for (const p of Object.keys(sums)) if (sums[p].lines.total === 0) for (const k of ['statements', 'branches', 'functions', 'lines']) sums[p][k].pct = 0;
     }
   }
-  const unsupported = rnames.filter((r) => !['lcov', 'lcovonly', 'html', 'text', 'text-summary', 'json-summary', 'json', 'clover', 'cobertura'].includes(r));
+  const unsupported = rnames.filter((r) => !['lcov', 'lcovonly', 'html', 'text', 'text-summary', 'json-summary', 'json', 'clover', 'cobertura', 'teamcity'].includes(r));
   for (const r of unsupported) process.stderr.write(`matest: coverage reporter '${r}' is not supported yet, skipped\n`);
   process.stdout.write(JSON.stringify({ provider: mode === 'istanbul' ? 'babel' : 'v8', files: Object.keys(sums).length, total: { lines: total.lines.pct, statements: total.statements.pct, branches: total.branches.pct, functions: total.functions.pct }, thresholds_ok: fails.length === 0, threshold_failures: fails, summary_json: relative(process.cwd(), join(outDir, 'coverage-summary.json')) }) + '\n');
 }

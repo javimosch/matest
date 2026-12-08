@@ -64,8 +64,7 @@ jest, `jest.mock` hoisting included. Checked on a second private codebase, a Vue
 with jsdom (433 test files): every test had the same outcome as under jest, and with coverage on, `lcov.info` and
 `cobertura-coverage.xml` were byte-identical to jest's (`conformance/jest-transform.sh`).
 
-**Not yet:** the teamcity coverage reporter, and transforms other
-than node's own TypeScript type stripping. A project that relies on one of those keeps jest for it.
+**Not yet:** `jest.mock` in native ESM test files (experimental in jest itself). A project that relies on it keeps jest for it.
 
 ## ~10× faster than jest at equal parallelism
 

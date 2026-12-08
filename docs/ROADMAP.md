@@ -152,8 +152,13 @@ jest-circus gives before hooks and tests (a router's first navigation finishing 
 automocks seeded with empty metadata so require cycles terminate; istanbul's html reporter zeroing
 empty files' percentages for the reporters after it. Also fixed: `last.json` now goes to MATEST_SCRATCH.
 
+## v0.14.1
+teamcity coverage reporter (printed on stderr; identical to jest's block for both providers) and
+`--coverageReporters` on the command line (repeatable), so every istanbul reporter jest documents is covered.
+
 ## Still open
-- jest drop-in: teamcity reporter; ESM test files with `jest.mock` (jest's own experimental ESM).
+- jest drop-in: `jest.mock` in native ESM test files (jest's own support is experimental:
+  `jest.unstable_mockModule` under --experimental-vm-modules). Deliberately not chased until a project needs it.
 - `update` (cli-update-spec): needs a public `/version` endpoint serving `{version, download, sha256}`;
   GitHub releases alone do not provide that shape. `telemetry`: needs a collector URL. Both need a hosting decision.
 - JS: snapshots, `.only`, module mocks. PHP: mocks, per-test timeouts.

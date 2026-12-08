@@ -24,6 +24,8 @@ PY
   cmp -s expected-coverage-final-$P.json .matest/cf.json && echo "$P: coverage-final.json byte-identical (paths normalized)" || { echo "FAIL $P coverage-final.json differs"; exit 1; }
   sed -E "s#$PWD#@ROOT@#g; s/(generated|timestamp)=\"[0-9]+\"/\1=\"T\"/" .matest/coverage-$P/clover.xml > .matest/cl.xml
   cmp -s expected-clover-$P.xml .matest/cl.xml && echo "$P: clover.xml identical (paths and timestamps normalized)" || { echo "FAIL $P clover.xml differs"; exit 1; }
+  "$M" jest --coverage --coverageProvider $P --coverageReporters teamcity --coverageDirectory .matest/tc-$P 2>&1 >/dev/null | grep "##teamcity" > .matest/tc.txt
+  cmp -s expected-teamcity-$P.txt .matest/tc.txt && echo "$P: teamcity block identical" || { echo "FAIL $P teamcity differs"; exit 1; }
   grep -o 'Jest: .*' .matest/c.err | sort > .matest/th.txt
   if diff expected-coverage-thresholds-$P.txt .matest/th.txt >/dev/null; then echo "$P: $(wc -l < .matest/th.txt | tr -d ' ') threshold messages identical"; else echo "FAIL $P threshold messages differ"; diff expected-coverage-thresholds-$P.txt .matest/th.txt; exit 1; fi
 done

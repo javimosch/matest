@@ -4,7 +4,7 @@ A language-agnostic, agent-first test orchestrator, written in [machin](https://
 It runs each test file through a per-language adapter and returns **one JSON verdict** on stdout, with a
 runnable `repro` for every failure.
 
-**Status: v0.2.0 — MFL + C adapters, local and cell executors.** See [docs/ROADMAP.md](docs/ROADMAP.md).
+**Status: v0.3.0 — MFL + C adapters, local and cell executors, `--shard`, opt-in cache.** Numbers: [docs/BENCH.md](docs/BENCH.md). See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ```sh
 ./build.sh                       # needs machin + a C compiler -> ./matest
@@ -24,4 +24,4 @@ Exit codes: `0` green · `90` tests failed/errored · `92` nothing matched · `8
 C tests: `#include "matest.h"` (printed by the adapter into the scratch dir), `MT_TEST(name) { MT_EXPECT_EQ_INT(a, b); }`; suite keys `srcs`, `cflags`, `ldflags`.
 Verify a build: `conformance/run.sh ./matest`.
 
-Not yet built (and not advertised by `help-json`): colony executor, cache, shards, update, telemetry, JS/PHP adapters.
+Not yet built (and not advertised by `help-json`): colony executor, update, telemetry, JS/PHP adapters.

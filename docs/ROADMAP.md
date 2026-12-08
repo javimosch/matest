@@ -20,15 +20,11 @@ adapters × both executors); grange's six suites also pass under cell.
 public `/version` + artifact endpoint; the repo and releases are private today)
 and `telemetry` (needs a collector URL). Both are listed in `help-json` only once they exist.
 
-## M2 — measured speed on pve2 203 — v0.3.0 (in progress)
-Shipped in source: `--shard i/n`, opt-in conservative cache (`--cache`), bench
-harness (`bench/`), concurrency regression check.
-**No numbers are published yet.** The first run on CT 203 was taken while the
-shared host sat at load average 10-15 (not only ours), the jest scenario failed
-on a missing `package.json` (fixed in `bench/gen.py`), and one local C scenario
-exited 90 under `--jobs 8` and load — a shared-header race in the C adapter is
-the likely cause (fixed: per-run include dir), though a quiet-host rerun has not
-confirmed it. A clean rerun needs a quiet host and your go-ahead for more load on 203.
+## M2 — measured speed on pve2 203 — **v0.3.0**
+Shipped: `--shard i/n`; opt-in conservative cache (`--cache`); bench harness
+(`bench/`); first published numbers in [BENCH.md](BENCH.md): orchestration
+0.3 ms/file, cell isolation ≈ 3 ms/file, warm cache 158 ms vs 3 s.
+Honest limit: no like-for-like win over jest/vitest is claimed; that needs the JS adapter (M4).
 
 ## M3 — colony executor — v0.4.0
 Verify a run-to-completion pod kind in colony; shard one run across nodes;

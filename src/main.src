@@ -132,8 +132,13 @@ func cmd_run(a) {
         mkdir(".matest/run")
         stage = env("PWD") + "/.matest/run/stage"
         mkdir(stage)
-        xc, xo, xe := exec("cp " + sh_q(args()[0]) + " " + sh_q(stage + "/matest") + " && cp " + sh_q(mach) + " " + sh_q(stage + "/machin"))
-        if xc != 0 { fail_exit(110, "internal", "cannot stage binaries: " + xe, []string{}, false) }
+        xc, xo, xe := exec("cp " + sh_q(args()[0]) + " " + sh_q(stage + "/matest"))
+        if xc != 0 { fail_exit(110, "internal", "cannot stage matest: " + xe, []string{}, false) }
+        // machin is only needed by MFL suites; a C-only run must not require it
+        if mach != "" { mcc, mco, mce := exec("cp " + sh_q(mach) + " " + sh_q(stage + "/machin")) }
+        needs_machin := false
+        for _, su := range suites { if su.lang == "mfl" { needs_machin = true } }
+        if needs_machin && mach == "" { fail_exit(100, "executor_unavailable", "machin is not on PATH (needed by MFL suites under --executor cell)", []string{"set MACHIN=/path/to/machin"}, false) }
     }
     jobc := make(chan int)
     resc := make(chan Outcome)

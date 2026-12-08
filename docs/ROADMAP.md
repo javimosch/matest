@@ -76,8 +76,24 @@ run file by file under jest 29.7 and matest: every test has the same outcome (pa
 Not yet: coverage (`--coverage`, thresholds), snapshots, jsdom, `projects`, transforms (TS is
 type-stripped by node, nothing else), ESM `jest.mock`.
 
+## M8 — coverage — **v0.9.0**
+`matest jest --coverage` (or `run --coverage`): V8 precise coverage, collected and converted exactly as
+jest's `coverageProvider: 'v8'` does it: one coverage window per test file, started and stopped per file
+like collect-v8-coverage and keyed by the files that test file loaded; windows merged with
+@bcoe/v8-coverage's `mergeProcessCovs` (vendored, MIT); converted with v8-to-istanbul 9's rules;
+`collectCoverageFrom` (empty reports for files never loaded), `coveragePathIgnorePatterns`,
+`coverageThreshold` (global, file, directory and glob keys, negative = max uncovered) with jest's exact
+messages, a text table on stderr, `coverage-summary.json`, and a `coverage` object in the JSON result.
+Exit 93: tests passed but a threshold was not met.
+**Verified:** on a private codebase's 12 coverage-gated files, 24 test files in two runs: every
+file's covered/total counts for statements, branches, functions and lines are identical to
+`jest --coverageProvider=v8`, and the 30 threshold messages are identical. `conformance/jest-coverage.sh`.
+**Not the same as jest's default:** jest's default provider is babel/istanbul, which counts statements
+rather than lines; its percentages differ (lower, on that codebase). matest says so when the config
+does not set `coverageProvider: 'v8'`.
+
 ## Still open
-- jest drop-in: coverage + thresholds, snapshots, jsdom, `projects`, custom transforms.
+- jest drop-in: istanbul-style (babel provider) coverage numbers, lcov/html reporters, snapshots, jsdom, `projects`, custom transforms.
 - `update` (cli-update-spec): needs a public `/version` endpoint serving `{version, download, sha256}`;
   GitHub releases alone do not provide that shape. `telemetry`: needs a collector URL. Both need a hosting decision.
 - JS: snapshots, `.only`, module mocks. PHP: mocks, per-test timeouts.

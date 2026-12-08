@@ -66,13 +66,18 @@ async function loadJestConfig(root) {
     fakeTimers: raw.fakeTimers || (raw.timers === 'fake' || raw.timers === 'modern' ? { enableGlobally: true } : {}),
     hoist: !(raw.transform && typeof raw.transform === 'object' && !Object.values(raw.transform).some((t) => /babel-jest/.test([].concat(t)[0]))),
     projects: raw.projects || null, preset: raw.preset || null, globals: raw.globals || {},
+    collectCoverageFrom: raw.collectCoverageFrom || null,
+    coveragePathIgnorePatterns: (raw.coveragePathIgnorePatterns || ['/node_modules/']).map(rd),
+    coverageThreshold: raw.coverageThreshold || null,
+    coverageDirectory: abs(raw.coverageDirectory || 'coverage'),
+    coverageProvider: raw.coverageProvider || 'babel',
     unsupported: ['projects', 'preset', 'globalSetup', 'globalTeardown', 'snapshotSerializers', 'testRunner'].filter((k) => raw[k] && raw[k].length !== 0),
   };
   if (c.testEnvironment !== 'node' && !/jest-environment-node/.test(c.testEnvironment)) c.unsupported.push('testEnvironment=' + c.testEnvironment);
   return c;
 }
 // micromatch-style glob (with extglobs ?() +() *() @() !() and braces) -> RegExp
-function globRe(g) {
+function globRe(g, anchored) {
   let i = 0;
   function seq(stop) {
     let s = '';
@@ -97,7 +102,7 @@ function globRe(g) {
     return s;
   }
   const body = seq('');
-  return new RegExp((g.startsWith('/') ? '^' : '(?:^|/)') + body + '$');
+  return new RegExp((g.startsWith('/') || anchored ? '^' : '(?:^|/)') + body + '$');
 }
 function discover(c) {
   const match = c.testMatch.map(globRe), rx = c.testRegex.map((r) => new RegExp(r)), ign = c.testPathIgnorePatterns.map((r) => new RegExp(r));
@@ -588,6 +593,8 @@ function makeApi(file, cfg, ctxGlobal) {
 
 // ================================ module runtime (jest-runtime's role) ===========================
 const scriptCache = new Map();
+const COMPILED = new Map();   // path -> the code we compiled (after hoisting/type stripping), for coverage offsets
+const WRAP = '({"Object.<anonymous>":function(module,exports,require,__dirname,__filename,jest){';   // jest's own wrapper
 const HOIST = /^jest\s*\.\s*(mock|unmock|enableAutomock|disableAutomock|deepUnmock)\s*\(/;
 function hoistMocks(src) {
   // babel-plugin-jest-hoist, approximated: top-level `jest.mock(...)` statements move to the
@@ -723,7 +730,8 @@ function makeRuntime(cfg, ctx, api, testFile) {
       const ext = extname(path);
       if ((ext === '.ts' || ext === '.cts' || ext === '.mts') && stripTS) code = stripTS(code, { mode: 'transform' });
       if (cfg && cfg.hoist && !path.includes('/node_modules/')) code = hoistMocks(code);
-      s = new vm.Script('(function (exports, require, module, __filename, __dirname, jest) {' + code + '\n})', {
+      COMPILED.set(path, code);
+      s = new vm.Script(WRAP + code + '\n}});', {
         filename: path,
         importModuleDynamically: cfg && !VM_MODULES ? jestNoDynamicImport : vm.constants && vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
       });
@@ -732,6 +740,7 @@ function makeRuntime(cfg, ctx, api, testFile) {
     return s;
   }
   function loadModule(path, from) {
+    if (COV) COV.loaded.add(path);
     if (registry.has(path)) return registry.get(path).exports;
     const ext = extname(path);
     if (ext === '.node' || ext === '.mjs' || ext === '.mts') return realRequire(path);
@@ -740,13 +749,13 @@ function makeRuntime(cfg, ctx, api, testFile) {
     registry.set(path, mod);
     if (ext === '.json') { try { mod.exports = ctxJSON.parse(readFileSync(path, 'utf8')); } catch (e) { registry.delete(path); throw e; } mod.loaded = true; return mod.exports; }
     let fnc;
-    try { fnc = compile(path).runInContext(ctx); }
+    try { fnc = compile(path).runInContext(ctx)['Object.<anonymous>']; }
     catch (e) {
       registry.delete(path);
       if (e && /Cannot use import statement|Unexpected token 'export'|import\.meta/.test(String(e.message))) return realRequire(path);
       throw e;
     }
-    try { fnc.call(mod.exports, mod.exports, mod.require, mod, path, dirname(path), jestFor(path)); }
+    try { fnc.call(mod.exports, mod, mod.exports, mod.require, dirname(path), path, jestFor(path)); }
     catch (e) { registry.delete(path); throw e; }
     mod.loaded = true;
     return mod.exports;
@@ -793,8 +802,8 @@ function makeRuntime(cfg, ctx, api, testFile) {
     mod.require = makeRequire(mod);
     mainMod = mod;
     registry.set(path, mod);
-    const fnc = compile(path).runInContext(ctx);
-    fnc.call(mod.exports, mod.exports, mod.require, mod, path, dirname(path), jestFor(path));
+    const fnc = compile(path).runInContext(ctx)['Object.<anonymous>'];
+    fnc.call(mod.exports, mod, mod.exports, mod.require, dirname(path), path, jestFor(path));
     mod.loaded = true;
   }
   return { loadModule, runMain, jestFor };
@@ -925,6 +934,7 @@ async function runTree(api, cfg, file, rel) {
 let JEST = null;
 let SHARED_CONSOLE = null;
 async function runFileInContext(f, rel) {
+  await covReset();
   const { ctx, g } = makeContext();
   const listeners = [];
   const proc = makeProcess(listeners);
@@ -952,6 +962,7 @@ async function runFileInContext(f, rel) {
   await runTree(api, JEST, f, rel || relative(process.cwd(), f));
   cleanup();
   await new Promise((r) => REAL.setImmediate(r));   // let the file's own 0-ms timers fire while it is current
+  await covWindow();
   out({ event: 'summary', passed: 0, failed: 0 });
 }
 async function runFileESM(f) {
@@ -973,6 +984,837 @@ async function initJest() {
   JEST = await loadJestConfig(resolve(process.env.MATEST_JEST));
 }
 
+// ---- vendored: @bcoe/v8-coverage 0.2.3 (dist/lib: compare, range-tree, normalize, merge), unmodified ----
+// The merge jest uses for --coverageProvider=v8 (mergeProcessCovs); vendored so matest's numbers match.
+/*
+The MIT License (MIT)
+
+Copyright © 2015-2017 Charles Samborski
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+const V8COV = (() => {
+  const defs = {
+  "compare": function (exports, require) {
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+/**
+ * Compares two script coverages.
+ *
+ * The result corresponds to the comparison of their `url` value (alphabetical sort).
+ */
+function compareScriptCovs(a, b) {
+    if (a.url === b.url) {
+        return 0;
+    }
+    else if (a.url < b.url) {
+        return -1;
+    }
+    else {
+        return 1;
+    }
+}
+exports.compareScriptCovs = compareScriptCovs;
+/**
+ * Compares two function coverages.
+ *
+ * The result corresponds to the comparison of the root ranges.
+ */
+function compareFunctionCovs(a, b) {
+    return compareRangeCovs(a.ranges[0], b.ranges[0]);
+}
+exports.compareFunctionCovs = compareFunctionCovs;
+/**
+ * Compares two range coverages.
+ *
+ * The ranges are first ordered by ascending `startOffset` and then by
+ * descending `endOffset`.
+ * This corresponds to a pre-order tree traversal.
+ */
+function compareRangeCovs(a, b) {
+    if (a.startOffset !== b.startOffset) {
+        return a.startOffset - b.startOffset;
+    }
+    else {
+        return b.endOffset - a.endOffset;
+    }
+}
+exports.compareRangeCovs = compareRangeCovs;
+
+
+
+  },
+  "range-tree": function (exports, require) {
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+class RangeTree {
+    constructor(start, end, delta, children) {
+        this.start = start;
+        this.end = end;
+        this.delta = delta;
+        this.children = children;
+    }
+    /**
+     * @precodition `ranges` are well-formed and pre-order sorted
+     */
+    static fromSortedRanges(ranges) {
+        let root;
+        // Stack of parent trees and parent counts.
+        const stack = [];
+        for (const range of ranges) {
+            const node = new RangeTree(range.startOffset, range.endOffset, range.count, []);
+            if (root === undefined) {
+                root = node;
+                stack.push([node, range.count]);
+                continue;
+            }
+            let parent;
+            let parentCount;
+            while (true) {
+                [parent, parentCount] = stack[stack.length - 1];
+                // assert: `top !== undefined` (the ranges are sorted)
+                if (range.startOffset < parent.end) {
+                    break;
+                }
+                else {
+                    stack.pop();
+                }
+            }
+            node.delta -= parentCount;
+            parent.children.push(node);
+            stack.push([node, range.count]);
+        }
+        return root;
+    }
+    normalize() {
+        const children = [];
+        let curEnd;
+        let head;
+        const tail = [];
+        for (const child of this.children) {
+            if (head === undefined) {
+                head = child;
+            }
+            else if (child.delta === head.delta && child.start === curEnd) {
+                tail.push(child);
+            }
+            else {
+                endChain();
+                head = child;
+            }
+            curEnd = child.end;
+        }
+        if (head !== undefined) {
+            endChain();
+        }
+        if (children.length === 1) {
+            const child = children[0];
+            if (child.start === this.start && child.end === this.end) {
+                this.delta += child.delta;
+                this.children = child.children;
+                // `.lazyCount` is zero for both (both are after normalization)
+                return;
+            }
+        }
+        this.children = children;
+        function endChain() {
+            if (tail.length !== 0) {
+                head.end = tail[tail.length - 1].end;
+                for (const tailTree of tail) {
+                    for (const subChild of tailTree.children) {
+                        subChild.delta += tailTree.delta - head.delta;
+                        head.children.push(subChild);
+                    }
+                }
+                tail.length = 0;
+            }
+            head.normalize();
+            children.push(head);
+        }
+    }
+    /**
+     * @precondition `tree.start < value && value < tree.end`
+     * @return RangeTree Right part
+     */
+    split(value) {
+        let leftChildLen = this.children.length;
+        let mid;
+        // TODO(perf): Binary search (check overhead)
+        for (let i = 0; i < this.children.length; i++) {
+            const child = this.children[i];
+            if (child.start < value && value < child.end) {
+                mid = child.split(value);
+                leftChildLen = i + 1;
+                break;
+            }
+            else if (child.start >= value) {
+                leftChildLen = i;
+                break;
+            }
+        }
+        const rightLen = this.children.length - leftChildLen;
+        const rightChildren = this.children.splice(leftChildLen, rightLen);
+        if (mid !== undefined) {
+            rightChildren.unshift(mid);
+        }
+        const result = new RangeTree(value, this.end, this.delta, rightChildren);
+        this.end = value;
+        return result;
+    }
+    /**
+     * Get the range coverages corresponding to the tree.
+     *
+     * The ranges are pre-order sorted.
+     */
+    toRanges() {
+        const ranges = [];
+        // Stack of parent trees and counts.
+        const stack = [[this, 0]];
+        while (stack.length > 0) {
+            const [cur, parentCount] = stack.pop();
+            const count = parentCount + cur.delta;
+            ranges.push({ startOffset: cur.start, endOffset: cur.end, count });
+            for (let i = cur.children.length - 1; i >= 0; i--) {
+                stack.push([cur.children[i], count]);
+            }
+        }
+        return ranges;
+    }
+}
+exports.RangeTree = RangeTree;
+
+
+
+  },
+  "normalize": function (exports, require) {
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+const compare_1 = require("./compare");
+const range_tree_1 = require("./range-tree");
+/**
+ * Normalizes a process coverage.
+ *
+ * Sorts the scripts alphabetically by `url`.
+ * Reassigns script ids: the script at index `0` receives `"0"`, the script at
+ * index `1` receives `"1"` etc.
+ * This does not normalize the script coverages.
+ *
+ * @param processCov Process coverage to normalize.
+ */
+function normalizeProcessCov(processCov) {
+    processCov.result.sort(compare_1.compareScriptCovs);
+    for (const [scriptId, scriptCov] of processCov.result.entries()) {
+        scriptCov.scriptId = scriptId.toString(10);
+    }
+}
+exports.normalizeProcessCov = normalizeProcessCov;
+/**
+ * Normalizes a process coverage deeply.
+ *
+ * Normalizes the script coverages deeply, then normalizes the process coverage
+ * itself.
+ *
+ * @param processCov Process coverage to normalize.
+ */
+function deepNormalizeProcessCov(processCov) {
+    for (const scriptCov of processCov.result) {
+        deepNormalizeScriptCov(scriptCov);
+    }
+    normalizeProcessCov(processCov);
+}
+exports.deepNormalizeProcessCov = deepNormalizeProcessCov;
+/**
+ * Normalizes a script coverage.
+ *
+ * Sorts the function by root range (pre-order sort).
+ * This does not normalize the function coverages.
+ *
+ * @param scriptCov Script coverage to normalize.
+ */
+function normalizeScriptCov(scriptCov) {
+    scriptCov.functions.sort(compare_1.compareFunctionCovs);
+}
+exports.normalizeScriptCov = normalizeScriptCov;
+/**
+ * Normalizes a script coverage deeply.
+ *
+ * Normalizes the function coverages deeply, then normalizes the script coverage
+ * itself.
+ *
+ * @param scriptCov Script coverage to normalize.
+ */
+function deepNormalizeScriptCov(scriptCov) {
+    for (const funcCov of scriptCov.functions) {
+        normalizeFunctionCov(funcCov);
+    }
+    normalizeScriptCov(scriptCov);
+}
+exports.deepNormalizeScriptCov = deepNormalizeScriptCov;
+/**
+ * Normalizes a function coverage.
+ *
+ * Sorts the ranges (pre-order sort).
+ * TODO: Tree-based normalization of the ranges.
+ *
+ * @param funcCov Function coverage to normalize.
+ */
+function normalizeFunctionCov(funcCov) {
+    funcCov.ranges.sort(compare_1.compareRangeCovs);
+    const tree = range_tree_1.RangeTree.fromSortedRanges(funcCov.ranges);
+    normalizeRangeTree(tree);
+    funcCov.ranges = tree.toRanges();
+}
+exports.normalizeFunctionCov = normalizeFunctionCov;
+/**
+ * @internal
+ */
+function normalizeRangeTree(tree) {
+    tree.normalize();
+}
+exports.normalizeRangeTree = normalizeRangeTree;
+
+
+
+  },
+  "merge": function (exports, require) {
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+const normalize_1 = require("./normalize");
+const range_tree_1 = require("./range-tree");
+/**
+ * Merges a list of process coverages.
+ *
+ * The result is normalized.
+ * The input values may be mutated, it is not safe to use them after passing
+ * them to this function.
+ * The computation is synchronous.
+ *
+ * @param processCovs Process coverages to merge.
+ * @return Merged process coverage.
+ */
+function mergeProcessCovs(processCovs) {
+    if (processCovs.length === 0) {
+        return { result: [] };
+    }
+    const urlToScripts = new Map();
+    for (const processCov of processCovs) {
+        for (const scriptCov of processCov.result) {
+            let scriptCovs = urlToScripts.get(scriptCov.url);
+            if (scriptCovs === undefined) {
+                scriptCovs = [];
+                urlToScripts.set(scriptCov.url, scriptCovs);
+            }
+            scriptCovs.push(scriptCov);
+        }
+    }
+    const result = [];
+    for (const scripts of urlToScripts.values()) {
+        // assert: `scripts.length > 0`
+        result.push(mergeScriptCovs(scripts));
+    }
+    const merged = { result };
+    normalize_1.normalizeProcessCov(merged);
+    return merged;
+}
+exports.mergeProcessCovs = mergeProcessCovs;
+/**
+ * Merges a list of matching script coverages.
+ *
+ * Scripts are matching if they have the same `url`.
+ * The result is normalized.
+ * The input values may be mutated, it is not safe to use them after passing
+ * them to this function.
+ * The computation is synchronous.
+ *
+ * @param scriptCovs Process coverages to merge.
+ * @return Merged script coverage, or `undefined` if the input list was empty.
+ */
+function mergeScriptCovs(scriptCovs) {
+    if (scriptCovs.length === 0) {
+        return undefined;
+    }
+    else if (scriptCovs.length === 1) {
+        const merged = scriptCovs[0];
+        normalize_1.deepNormalizeScriptCov(merged);
+        return merged;
+    }
+    const first = scriptCovs[0];
+    const scriptId = first.scriptId;
+    const url = first.url;
+    const rangeToFuncs = new Map();
+    for (const scriptCov of scriptCovs) {
+        for (const funcCov of scriptCov.functions) {
+            const rootRange = stringifyFunctionRootRange(funcCov);
+            let funcCovs = rangeToFuncs.get(rootRange);
+            if (funcCovs === undefined ||
+                // if the entry in rangeToFuncs is function-level granularity and
+                // the new coverage is block-level, prefer block-level.
+                (!funcCovs[0].isBlockCoverage && funcCov.isBlockCoverage)) {
+                funcCovs = [];
+                rangeToFuncs.set(rootRange, funcCovs);
+            }
+            else if (funcCovs[0].isBlockCoverage && !funcCov.isBlockCoverage) {
+                // if the entry in rangeToFuncs is block-level granularity, we should
+                // not append function level granularity.
+                continue;
+            }
+            funcCovs.push(funcCov);
+        }
+    }
+    const functions = [];
+    for (const funcCovs of rangeToFuncs.values()) {
+        // assert: `funcCovs.length > 0`
+        functions.push(mergeFunctionCovs(funcCovs));
+    }
+    const merged = { scriptId, url, functions };
+    normalize_1.normalizeScriptCov(merged);
+    return merged;
+}
+exports.mergeScriptCovs = mergeScriptCovs;
+/**
+ * Returns a string representation of the root range of the function.
+ *
+ * This string can be used to match function with same root range.
+ * The string is derived from the start and end offsets of the root range of
+ * the function.
+ * This assumes that `ranges` is non-empty (true for valid function coverages).
+ *
+ * @param funcCov Function coverage with the range to stringify
+ * @internal
+ */
+function stringifyFunctionRootRange(funcCov) {
+    const rootRange = funcCov.ranges[0];
+    return `${rootRange.startOffset.toString(10)};${rootRange.endOffset.toString(10)}`;
+}
+/**
+ * Merges a list of matching function coverages.
+ *
+ * Functions are matching if their root ranges have the same span.
+ * The result is normalized.
+ * The input values may be mutated, it is not safe to use them after passing
+ * them to this function.
+ * The computation is synchronous.
+ *
+ * @param funcCovs Function coverages to merge.
+ * @return Merged function coverage, or `undefined` if the input list was empty.
+ */
+function mergeFunctionCovs(funcCovs) {
+    if (funcCovs.length === 0) {
+        return undefined;
+    }
+    else if (funcCovs.length === 1) {
+        const merged = funcCovs[0];
+        normalize_1.normalizeFunctionCov(merged);
+        return merged;
+    }
+    const functionName = funcCovs[0].functionName;
+    const trees = [];
+    for (const funcCov of funcCovs) {
+        // assert: `fn.ranges.length > 0`
+        // assert: `fn.ranges` is sorted
+        trees.push(range_tree_1.RangeTree.fromSortedRanges(funcCov.ranges));
+    }
+    // assert: `trees.length > 0`
+    const mergedTree = mergeRangeTrees(trees);
+    normalize_1.normalizeRangeTree(mergedTree);
+    const ranges = mergedTree.toRanges();
+    const isBlockCoverage = !(ranges.length === 1 && ranges[0].count === 0);
+    const merged = { functionName, ranges, isBlockCoverage };
+    // assert: `merged` is normalized
+    return merged;
+}
+exports.mergeFunctionCovs = mergeFunctionCovs;
+/**
+ * @precondition Same `start` and `end` for all the trees
+ */
+function mergeRangeTrees(trees) {
+    if (trees.length <= 1) {
+        return trees[0];
+    }
+    const first = trees[0];
+    let delta = 0;
+    for (const tree of trees) {
+        delta += tree.delta;
+    }
+    const children = mergeRangeTreeChildren(trees);
+    return new range_tree_1.RangeTree(first.start, first.end, delta, children);
+}
+class RangeTreeWithParent {
+    constructor(parentIndex, tree) {
+        this.parentIndex = parentIndex;
+        this.tree = tree;
+    }
+}
+class StartEvent {
+    constructor(offset, trees) {
+        this.offset = offset;
+        this.trees = trees;
+    }
+    static compare(a, b) {
+        return a.offset - b.offset;
+    }
+}
+class StartEventQueue {
+    constructor(queue) {
+        this.queue = queue;
+        this.nextIndex = 0;
+        this.pendingOffset = 0;
+        this.pendingTrees = undefined;
+    }
+    static fromParentTrees(parentTrees) {
+        const startToTrees = new Map();
+        for (const [parentIndex, parentTree] of parentTrees.entries()) {
+            for (const child of parentTree.children) {
+                let trees = startToTrees.get(child.start);
+                if (trees === undefined) {
+                    trees = [];
+                    startToTrees.set(child.start, trees);
+                }
+                trees.push(new RangeTreeWithParent(parentIndex, child));
+            }
+        }
+        const queue = [];
+        for (const [startOffset, trees] of startToTrees) {
+            queue.push(new StartEvent(startOffset, trees));
+        }
+        queue.sort(StartEvent.compare);
+        return new StartEventQueue(queue);
+    }
+    setPendingOffset(offset) {
+        this.pendingOffset = offset;
+    }
+    pushPendingTree(tree) {
+        if (this.pendingTrees === undefined) {
+            this.pendingTrees = [];
+        }
+        this.pendingTrees.push(tree);
+    }
+    next() {
+        const pendingTrees = this.pendingTrees;
+        const nextEvent = this.queue[this.nextIndex];
+        if (pendingTrees === undefined) {
+            this.nextIndex++;
+            return nextEvent;
+        }
+        else if (nextEvent === undefined) {
+            this.pendingTrees = undefined;
+            return new StartEvent(this.pendingOffset, pendingTrees);
+        }
+        else {
+            if (this.pendingOffset < nextEvent.offset) {
+                this.pendingTrees = undefined;
+                return new StartEvent(this.pendingOffset, pendingTrees);
+            }
+            else {
+                if (this.pendingOffset === nextEvent.offset) {
+                    this.pendingTrees = undefined;
+                    for (const tree of pendingTrees) {
+                        nextEvent.trees.push(tree);
+                    }
+                }
+                this.nextIndex++;
+                return nextEvent;
+            }
+        }
+    }
+}
+function mergeRangeTreeChildren(parentTrees) {
+    const result = [];
+    const startEventQueue = StartEventQueue.fromParentTrees(parentTrees);
+    const parentToNested = new Map();
+    let openRange;
+    while (true) {
+        const event = startEventQueue.next();
+        if (event === undefined) {
+            break;
+        }
+        if (openRange !== undefined && openRange.end <= event.offset) {
+            result.push(nextChild(openRange, parentToNested));
+            openRange = undefined;
+        }
+        if (openRange === undefined) {
+            let openRangeEnd = event.offset + 1;
+            for (const { parentIndex, tree } of event.trees) {
+                openRangeEnd = Math.max(openRangeEnd, tree.end);
+                insertChild(parentToNested, parentIndex, tree);
+            }
+            startEventQueue.setPendingOffset(openRangeEnd);
+            openRange = { start: event.offset, end: openRangeEnd };
+        }
+        else {
+            for (const { parentIndex, tree } of event.trees) {
+                if (tree.end > openRange.end) {
+                    const right = tree.split(openRange.end);
+                    startEventQueue.pushPendingTree(new RangeTreeWithParent(parentIndex, right));
+                }
+                insertChild(parentToNested, parentIndex, tree);
+            }
+        }
+    }
+    if (openRange !== undefined) {
+        result.push(nextChild(openRange, parentToNested));
+    }
+    return result;
+}
+function insertChild(parentToNested, parentIndex, tree) {
+    let nested = parentToNested.get(parentIndex);
+    if (nested === undefined) {
+        nested = [];
+        parentToNested.set(parentIndex, nested);
+    }
+    nested.push(tree);
+}
+function nextChild(openRange, parentToNested) {
+    const matchingTrees = [];
+    for (const nested of parentToNested.values()) {
+        if (nested.length === 1 && nested[0].start === openRange.start && nested[0].end === openRange.end) {
+            matchingTrees.push(nested[0]);
+        }
+        else {
+            matchingTrees.push(new range_tree_1.RangeTree(openRange.start, openRange.end, 0, nested));
+        }
+    }
+    parentToNested.clear();
+    return mergeRangeTrees(matchingTrees);
+}
+
+
+
+  },
+  };
+  const cache = {};
+  const req = (n) => { const k = n.replace('./', ''); if (!cache[k]) { const e = {}; cache[k] = e; defs[k](e, req); } return cache[k]; };
+  return req('./merge');
+})();
+// ---- end vendored ----
+// ================================ coverage (jest's v8 provider semantics) =========================
+// Each node process records V8 precise coverage and, at exit, appends the scripts of interest to
+// $MATEST_COVERAGE_DIR/cov-w<worker>.json. `--coverage-report` merges the processes the way
+// @bcoe/v8-coverage does, converts like v8-to-istanbul 9 (every line is a statement, every block range
+// a branch, empty report for never-loaded files), then checks coverageThreshold like jest.
+let COV = null;
+async function covStart() {
+  if (!process.env.MATEST_COVERAGE_DIR) return;
+  const inspector = await import('node:inspector');
+  const s = new inspector.Session(); s.connect();
+  const post = (m, p) => new Promise((res, rej) => s.post(m, p || {}, (e, r) => (e ? rej(e) : res(r))));
+  COV = { post, codes: {}, windows: [], loaded: new Set(), on: false };
+}
+function covFilter(cfg) {
+  const root = cfg ? cfg.rootDir : process.cwd();
+  const tests = cfg ? [...cfg.testMatch.map((g) => globRe(g)), ...cfg.testRegex.map((r) => new RegExp(r))] : DEFAULT_MATCH.map((g) => globRe(g));
+  const ign = (cfg ? cfg.coveragePathIgnorePatterns : ['/node_modules/']).map((r) => new RegExp(r));
+  const from = cfg && cfg.collectCoverageFrom ? cfg.collectCoverageFrom : null;
+  const pos = from ? from.filter((g) => !g.startsWith('!')).map((g) => globRe(g, true)) : null;
+  const neg = from ? from.filter((g) => g.startsWith('!')).map((g) => globRe(g.slice(1), true)) : [];
+  const setup = new Set(cfg ? [...cfg.setupFiles, ...cfg.setupFilesAfterEnv] : []);
+  const self = new URL(import.meta.url).pathname;
+  return (p) => {
+    if (p === self || p.includes(sep + '.matest' + sep)) return false;   // matest's own runtime + scratch
+    if (!p.startsWith(root + sep) || p.includes(sep + 'node_modules' + sep)) return false;
+    const rel = relative(root, p);
+    if (pos) { if (!pos.some((r) => r.test(rel)) || neg.some((r) => r.test(rel))) return false; }
+    else if (tests.some((r) => r.test(p))) return false;
+    if (ign.some((r) => r.test(p)) || setup.has(p) || /__mocks__/.test(p)) return false;
+    return true;
+  };
+}
+// One coverage window per test file, as jest (collect-v8-coverage): counters restart when the file
+// starts, and at its end only the files this test file itself loaded are credited (jest filters by
+// URL, against its runtime's module list). V8 shares compiled scripts between files, so URL is the key.
+// start/stop per test file exactly like collect-v8-coverage (startInstrumenting/stopInstrumenting)
+async function covReset() {
+  if (!COV) return;
+  COV.loaded = new Set();
+  await COV.post('Profiler.enable');
+  await COV.post('Profiler.startPreciseCoverage', { callCount: true, detailed: true });
+  COV.on = true;
+}
+async function covWindow() {
+  if (!COV || !COV.on) return;
+  const { result } = await COV.post('Profiler.takePreciseCoverage');
+  await COV.post('Profiler.stopPreciseCoverage');
+  await COV.post('Profiler.disable');
+  COV.on = false;
+  const keep = covFilter(JEST);
+  const scripts = [];
+  for (const sc of result) {
+    let p = sc.url.startsWith('file://') ? decodeURIComponent(sc.url.slice(7)) : sc.url;
+    if (!COV.loaded.has(p) || !keep(p)) continue;
+    const ours = COMPILED.has(p);
+    if (!COV.codes[p]) { if (ours) COV.codes[p] = COMPILED.get(p); else { try { COV.codes[p] = readFileSync(p, 'utf8'); } catch { continue; } } }
+    scripts.push({ path: p, wrap: ours ? WRAP.length : 0, functions: sc.functions });
+  }
+  if (scripts.length) COV.windows.push(scripts);
+}
+async function covDump() {
+  if (!COV) return;
+  await covWindow();
+  const f = join(process.env.MATEST_COVERAGE_DIR, 'cov-w' + (process.env.MATEST_WORKER_ID || '1') + '.json');
+  let prev = { run: '', procs: [] };
+  try { prev = JSON.parse(readFileSync(f, 'utf8')); } catch {}
+  const run = process.env.MATEST_COV_RUN || '';
+  const procs = prev.run === run ? prev.procs : [];
+  const codes = prev.run === run ? prev.codes || {} : {};
+  Object.assign(codes, COV.codes);
+  procs.push(...COV.windows);
+  const { writeFileSync, mkdirSync } = await import('node:fs');
+  mkdirSync(process.env.MATEST_COVERAGE_DIR, { recursive: true });
+  writeFileSync(f, JSON.stringify({ run, codes, procs }));
+}
+// merged count at an offset: innermost range containing it, summed over processes
+function countAt(fns, off) {
+  let best = null;
+  for (const fn of fns) for (const r of fn.ranges) if (r.startOffset <= off && off < r.endOffset && (!best || r.endOffset - r.startOffset <= best.endOffset - best.startOffset)) best = r;
+  return best ? best.count : 0;
+}
+function mergeScripts(list) {
+  if (list.length === 1) return list[0];
+  const byKey = new Map();
+  for (const sc of list) for (const fn of sc.functions) {
+    const r0 = fn.ranges[0], k = r0.startOffset + ':' + r0.endOffset;
+    let m = byKey.get(k);
+    if (!m) { m = { functionName: fn.functionName, isBlockCoverage: fn.isBlockCoverage, ranges: new Map() }; byKey.set(k, m); }
+    m.isBlockCoverage = m.isBlockCoverage || fn.isBlockCoverage;
+    for (const r of fn.ranges) m.ranges.set(r.startOffset + ':' + r.endOffset, r);
+  }
+  const functions = [];
+  for (const m of byKey.values()) {
+    const ranges = [...m.ranges.values()].map((r) => ({ startOffset: r.startOffset, endOffset: r.endOffset, count: list.reduce((a, sc) => a + countAt(sc.functions, r.startOffset), 0) }))
+      .sort((a, b) => a.startOffset - b.startOffset || b.endOffset - a.endOffset);
+    functions.push({ functionName: m.functionName, isBlockCoverage: m.isBlockCoverage, ranges });
+  }
+  functions.sort((a, b) => a.ranges[0].startOffset - b.ranges[0].startOffset || b.ranges[0].endOffset - a.ranges[0].endOffset);
+  return { ...list[0], functions };
+}
+function toIstanbul(code, wrap, functions, empty) {
+  const lines = [];
+  let off = 0;
+  for (const [i, s] of code.split(/(?<=\r?\n)/u).entries()) {
+    const nl = (s.match(/\r?\n$/u) || [''])[0].length;
+    lines.push({ line: i + 1, start: off, end: off + s.length - nl, count: 1, ignore: false, text: s });
+    off += s.length;
+  }
+  // c8/v8 ignore comments, as v8-to-istanbul
+  let ic = 0, all = false;
+  for (const L of lines) {
+    if (ic > 0) { L.ignore = true; ic--; } else if (all) L.ignore = true;
+    const t = L.text;
+    let m = t.match(/^\W*\/\* (?:[cv]8|node:coverage) ignore next (\d+)/);
+    if (m) { L.ignore = true; ic = +m[1]; continue; }
+    if (/^\W*\/\* (?:[cv]8|node:coverage) ignore next/.test(t)) { L.ignore = true; ic = 1; continue; }
+    if (/\/\* ([cv]8|node:coverage) ignore next/.test(t)) { L.ignore = true; continue; }
+    m = t.match(/\/\* [c|v]8 ignore (start|stop)/);
+    if (m) { L.ignore = true; all = m[1] === 'start'; ic = 0; }
+  }
+  const br = [], fnc = [], brLines = [];
+  if (empty) { for (const L of lines) L.count = 0; br.push(0); fnc.push(0); }
+  else for (const fn of functions) fn.ranges.forEach((r, i) => {
+    const s = Math.max(0, r.startOffset - wrap), e = Math.max(0, r.endOffset - wrap);
+    const hit = lines.filter((L) => L.start <= e && L.end >= s);   // sliceRange
+    if (!hit.length) return;
+    if (fn.isBlockCoverage) { br.push(r.count); if (r.count === 0) brLines.push(hit[0].line); if (fn.functionName && i === 0) fnc.push(r.count); }
+    else if (fn.functionName) fnc.push(r.count);
+    for (const L of hit) if (s <= L.start && e >= L.end && !L.ignore) L.count = r.count;
+  });
+  const st = lines.map((L) => (L.ignore ? 1 : L.count));
+  const unc = lines.filter((L, i) => st[i] === 0).map((L) => L.line);
+  // like istanbul's text reporter: with no uncovered line, show the lines of uncovered branches
+  return { statements: st, branches: br, functions: fnc, uncovered: unc.length ? unc : [...new Set(brLines)].sort((a, b) => a - b) };
+}
+const pct = (c, t) => (t === 0 ? 100 : Math.floor((1000 * 100 * c) / t / 10) / 100);
+function summarize(d) {
+  const m = (arr) => ({ total: arr.length, covered: arr.filter((x) => x > 0).length });
+  const s = m(d.statements), b = m(d.branches), f = m(d.functions);
+  const o = { lines: { ...s }, statements: { ...s }, branches: b, functions: f };
+  for (const k of Object.keys(o)) { o[k].skipped = 0; o[k].pct = pct(o[k].covered, o[k].total); }
+  return o;
+}
+function addSum(a, b) { for (const k of ['lines', 'statements', 'branches', 'functions']) { a[k].total += b[k].total; a[k].covered += b[k].covered; a[k].pct = pct(a[k].covered, a[k].total); } return a; }
+const zeroSum = () => ({ lines: { total: 0, covered: 0, skipped: 0, pct: 100 }, statements: { total: 0, covered: 0, skipped: 0, pct: 100 }, branches: { total: 0, covered: 0, skipped: 0, pct: 100 }, functions: { total: 0, covered: 0, skipped: 0, pct: 100 } });
+function walkFiles(root, keep) {
+  const outF = [];
+  const walk = (d) => { let es; try { es = readdirSync(d, { withFileTypes: true }); } catch { return; } for (const e of es) { const p = join(d, e.name); if (e.isDirectory()) { if (e.name !== 'node_modules' && e.name !== '.git') walk(p); } else if (/\.(c|m)?[jt]sx?$/.test(e.name) && keep(p)) outF.push(p); } };
+  walk(root);
+  return outF;
+}
+async function coverageReport() {
+  const dir = process.env.MATEST_COVERAGE_DIR, run = process.env.MATEST_COV_RUN || '';
+  const cfg = JEST;
+  const root = cfg ? cfg.rootDir : process.cwd();
+  const per = new Map();
+  for (const n of readdirSync(dir)) {
+    if (!/^cov-w\d+\.json$/.test(n)) continue;
+    let d; try { d = JSON.parse(readFileSync(join(dir, n), 'utf8')); } catch { continue; }
+    if (d.run !== run) continue;
+    for (const proc of d.procs) for (const sc of proc) { if (!per.has(sc.path)) per.set(sc.path, []); per.get(sc.path).push({ ...sc, code: d.codes[sc.path] }); }
+  }
+  const files = {};
+  for (const [p, list] of per) {
+    // each window is one "process" to mergeProcessCovs, exactly as jest passes one per test file
+    const merged = V8COV.mergeProcessCovs(list.map((sc) => ({ result: [{ scriptId: '0', url: p, functions: JSON.parse(JSON.stringify(sc.functions)) }] })));
+    const sc = merged.result[0];
+    files[p] = toIstanbul(list[0].code, list[0].wrap, sc.functions, false);
+  }
+  if (cfg && cfg.collectCoverageFrom) for (const p of walkFiles(root, covFilter(cfg))) if (!files[p]) files[p] = toIstanbul(readFileSync(p, 'utf8'), 0, [], true);
+  const sums = {};
+  const total = zeroSum();
+  for (const p of Object.keys(files).sort()) { sums[p] = summarize(files[p]); addSum(total, sums[p]); }
+  // text table on stderr
+  const row = (name, s, unc) => `${name.padEnd(48).slice(0, 60)} | ${String(s.statements.pct).padStart(7)} | ${String(s.branches.pct).padStart(8)} | ${String(s.functions.pct).padStart(7)} | ${String(s.lines.pct).padStart(7)} | ${unc}`;
+  const lines = [row('File', { statements: { pct: '% Stmts' }, branches: { pct: '% Branch' }, functions: { pct: '% Funcs' }, lines: { pct: '% Lines' } }, 'Uncovered Line #s'), row('All files', total, '')];
+  const ranges = (ls) => { const o = []; for (let i = 0; i < ls.length; i++) { let j = i; while (j + 1 < ls.length && ls[j + 1] === ls[j] + 1) j++; o.push(i === j ? '' + ls[i] : ls[i] + '-' + ls[j]); i = j; } return o.join(','); };
+  for (const p of Object.keys(sums).sort()) lines.push(row(' ' + relative(root, p), sums[p], ranges(files[p].uncovered).slice(0, 60)));
+  process.stderr.write(lines.join('\n') + '\n');
+  // thresholds, as jest: path keys (file, dir or glob) check their own files; global covers the rest
+  const fails = [];
+  const th = (cfg && cfg.coverageThreshold) || {};
+  const claimed = new Set();
+  const check = (label, sum, t) => {
+    for (const k of ['statements', 'branches', 'lines', 'functions']) {
+      if (t[k] === undefined) continue;
+      if (t[k] < 0) { const unc = sum[k].total - sum[k].covered; if (-t[k] < unc) fails.push(`Jest: "${label}" coverage threshold for ${k} (${t[k]}) not met: ${unc} uncovered`); }
+      else if (sum[k].pct < t[k]) fails.push(`Jest: "${label}" coverage threshold for ${k} (${t[k]}%) not met: ${sum[k].pct}%`);
+    }
+  };
+  for (const [key, t] of Object.entries(th)) {
+    if (key === 'global') continue;
+    const a = resolve(root, key);
+    let matched = Object.keys(sums).filter((p) => p === a || p.startsWith(a.endsWith(sep) ? a : a + sep));
+    if (!matched.length && /[*?{[]/.test(key)) { const re = globRe(key.replace(/^\.\//, ''), true); matched = Object.keys(sums).filter((p) => re.test(relative(root, p))); }
+    if (!matched.length) { fails.push(`Jest: Coverage data for ${key} was not found.`); continue; }
+    matched.forEach((p) => claimed.add(p));
+    if (existsSync(a) && statSync(a).isFile()) check(key, sums[a], t);
+    else for (const p of matched) check(relative(root, p), sums[p], t);
+  }
+  if (th.global) { const g = zeroSum(); for (const p of Object.keys(sums)) if (!claimed.has(p)) addSum(g, sums[p]); check('global', g, th.global); }
+  for (const f of fails) process.stderr.write(f + '\n');
+  if (cfg && cfg.coverageProvider !== 'v8') process.stderr.write("matest: coverage is measured like jest's coverageProvider 'v8'; this jest config uses '" + cfg.coverageProvider + "' (istanbul), whose percentages differ (usually lower), so thresholds tuned for it may not carry over\n");
+  const outDir = process.env.MATEST_COVERAGE_OUT || (cfg ? cfg.coverageDirectory : join(process.cwd(), 'coverage'));
+  const { writeFileSync, mkdirSync } = await import('node:fs');
+  mkdirSync(outDir, { recursive: true });
+  const summary = { total };
+  for (const p of Object.keys(sums)) summary[p] = sums[p];
+  writeFileSync(join(outDir, 'coverage-summary.json'), JSON.stringify(summary));
+  process.stdout.write(JSON.stringify({ provider: 'v8', config_provider: cfg ? cfg.coverageProvider : 'v8', files: Object.keys(sums).length, total: { lines: total.lines.pct, statements: total.statements.pct, branches: total.branches.pct, functions: total.functions.pct }, thresholds_ok: fails.length === 0, threshold_failures: fails, summary_json: relative(process.cwd(), join(outDir, 'coverage-summary.json')) }) + '\n');
+}
+
 // ================================ entry points ====================================================
 const mode = process.argv[2];
 if (mode === '--jest-config') {
@@ -990,6 +1832,8 @@ if (mode === '--jest-config') {
   process.exit(0);
 }
 await initJest();
+if (mode === '--coverage-report') { await coverageReport(); process.exit(0); }
+await covStart();
 if (mode === '--batch') {
   const { Worker, isMainThread } = await import('node:worker_threads');
   const files = (process.env.MATEST_FILES || '').split('\n').filter(Boolean);
@@ -1017,6 +1861,7 @@ if (mode === '--batch') {
     }
     out({ event: 'file_end', name: f, ms: Date.now() - t0 });
   }
+  await covDump();
   process.exit(0);
 }
 {
@@ -1030,5 +1875,6 @@ if (mode === '--batch') {
     process.on('unhandledRejection', (e) => out({ event: 'suite_error', status: 'errored', message: 'unhandled rejection: ' + String((e && e.stack) || e).slice(0, 800) }));
     await runFileInContext(f, mode);
   }
+  await covDump();
   process.exit(0);
 }

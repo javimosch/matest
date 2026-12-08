@@ -1,4 +1,37 @@
-{ "name": "jest-compat-fixture", "private": true,
-  "jest": { "testEnvironment": "node", "roots": ["<rootDir>/__tests__"], "setupFilesAfterEnv": ["<rootDir>/setup.js"],
-    "moduleNameMapper": { "^@lib/(.*)$": "<rootDir>/src/lib/$1" }, "moduleDirectories": ["node_modules", "src"],
-    "clearMocks": true, "restoreMocks": true, "transform": {}, "maxWorkers": 2 } }
+{
+  "name": "jest-compat-fixture",
+  "private": true,
+  "jest": {
+    "testEnvironment": "node",
+    "roots": [
+      "<rootDir>/__tests__"
+    ],
+    "setupFilesAfterEnv": [
+      "<rootDir>/setup.js"
+    ],
+    "moduleNameMapper": {
+      "^@lib/(.*)$": "<rootDir>/src/lib/$1"
+    },
+    "moduleDirectories": [
+      "node_modules",
+      "src"
+    ],
+    "clearMocks": true,
+    "restoreMocks": true,
+    "transform": {},
+    "maxWorkers": 2,
+    "coverageThreshold": {
+      "global": {
+        "functions": 70,
+        "lines": -1
+      },
+      "./src/lib/svc.js": {
+        "branches": 90
+      },
+      "./src/lib/plain.js": {
+        "statements": 100
+      }
+    },
+    "coverageProvider": "v8"
+  }
+}

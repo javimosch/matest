@@ -1,6 +1,6 @@
 // matest — language-agnostic, agent-first test orchestrator. See docs/ and PROTOCOL.md.
 
-func matest_version() { return "0.8.0" }
+func matest_version() { return "0.9.0" }
 
 func fix(s) { return replace(s, "\"etype\":", "\"type\":") }
 
@@ -28,7 +28,7 @@ func has_flag(a, name) {
 func positionals(a) {
     out := []string{}
     valued := make(map[string]bool)
-    for _, k := range []string{"--filter", "--seed", "--jobs", "--timeout-ms", "--config", "--executor", "--kind", "--context", "--shard", "--shards", "--deadline-ms", "--interval-ms", "--max-runs", "--jest-config"} { valued[k] = true }
+    for _, k := range []string{"--filter", "--seed", "--jobs", "--timeout-ms", "--config", "--executor", "--kind", "--context", "--shard", "--shards", "--deadline-ms", "--interval-ms", "--max-runs", "--jest-config", "--coverage-dir"} { valued[k] = true }
     i := 1
     while i < len(a) {
         x := a[i]
@@ -40,6 +40,33 @@ func positionals(a) {
         i = i + 1
     }
     return out
+}
+
+// coverage_report merges the per-process V8 coverage of this run (JS suites), prints the text table
+// on stderr, writes coverage-summary.json and checks the jest coverageThreshold -> (json, failed).
+func coverage_report(c, dir, run, outd) {
+    sd := env("MATEST_SCRATCH")
+    if sd == "" { sd = ".matest" }
+    mkdir(sd + "/tmp")
+    rt := sd + "/tmp/coverage-report.mjs"
+    write_file(rt, js_rt())
+    node := env("NODE")
+    if node == "" { node = "node" }
+    envs := "MATEST_COVERAGE_DIR=" + sh_q(dir) + " MATEST_COV_RUN=" + sh_q(run) + " "
+    if outd != "" { envs = envs + "MATEST_COVERAGE_OUT=" + sh_q(outd) + " " }
+    for _, su := range c.suites {
+        if su.name == "jest" {
+            envs = envs + "MATEST_JEST=" + sh_q(su.env["MATEST_JEST"]) + " MATEST_JEST_CONFIG=" + sh_q(su.env["MATEST_JEST_CONFIG"]) + " "
+        }
+    }
+    code, out, err := exec(envs + sh_q(node) + " " + sh_q(rt) + " --coverage-report")
+    eprint(err)
+    o := trim(out)
+    if code != 0 || !json_valid(o) {
+        eprintln("matest: coverage report failed (exit " + str(code) + ")")
+        return "", true
+    }
+    return o, contains(o, "\"thresholds_ok\":false")
 }
 
 // jest_args: `matest jest [jest flags]` is the drop-in for `jest ...` in package.json scripts.
@@ -58,7 +85,7 @@ func jest_args(r) {
             v = substr(x, len(k) + 1, len(x))
             has_v = true
         }
-        takes := k == "-t" || k == "--testNamePattern" || k == "-w" || k == "--maxWorkers" || k == "--testPathPattern" || k == "--testPathPatterns" || k == "--testTimeout" || k == "-c" || k == "--config" || k == "--seed"
+        takes := k == "-t" || k == "--testNamePattern" || k == "-w" || k == "--maxWorkers" || k == "--testPathPattern" || k == "--testPathPatterns" || k == "--testTimeout" || k == "-c" || k == "--config" || k == "--seed" || k == "--coverageDirectory" || k == "--coverageProvider"
         if takes && !has_v && i + 1 < len(r) {
             v = r[i + 1]
             i = i + 1
@@ -85,6 +112,13 @@ func jest_args(r) {
         } else if k == "--seed" {
             o = append(o, "--seed")
             o = append(o, v)
+        } else if k == "--coverage" || k == "--collectCoverage" {
+            if v != "false" { o = append(o, "--coverage") }
+        } else if k == "--coverageDirectory" {
+            o = append(o, "--coverage-dir")
+            o = append(o, v)
+        } else if k == "--coverageProvider" {
+            if v != "v8" { eprintln("matest: coverage is always measured with V8 (jest's --coverageProvider=v8); babel/istanbul numbers can differ") }
         } else if k == "--passWithNoTests" {
             o = append(o, "--pass-with-no-tests")
         } else if k == "--json" || k == "--ci" || k == "--forceExit" || k == "--detectOpenHandles" || k == "--verbose" || k == "--silent" || k == "--colors" || k == "--no-colors" || k == "--runTestsByPath" || k == "--watchAll" || k == "--no-watchman" || k == "--no-cache" || k == "--useStderr" || k == "--logHeapUsage" || k == "--errorOnDeprecated" || k == "--expand" {
@@ -188,6 +222,27 @@ func cmd_list(a) {
 
 func cmd_run(a) {
     c := load_config(a)
+    cov := has_flag(a, "--coverage")
+    sdir := env("MATEST_SCRATCH")
+    if sdir == "" { sdir = ".matest" }
+    cov_dir := ""
+    cov_run := ""
+    if cov {
+        mkdir(sdir)
+        cov_dir = sdir + "/cov"
+        if !has_prefix(cov_dir, "/") { cov_dir = env("PWD") + "/" + cov_dir }
+        mkdir(cov_dir)
+        cov_run = "c" + str(now_ms())
+        k := 0
+        while k < len(c.suites) {
+            if c.suites[k].lang == "js" {
+                if len(keys(c.suites[k].env)) == 0 { c.suites[k].env = make(map[string]string) }
+                c.suites[k].env["MATEST_COVERAGE_DIR"] = cov_dir
+                c.suites[k].env["MATEST_COV_RUN"] = cov_run
+            }
+            k = k + 1
+        }
+    }
     ex := flag_val(a, "--executor")
     if ex == "" { ex = "local" }
     if ex == "colony" {
@@ -332,8 +387,14 @@ func cmd_run(a) {
         fail_exit(92, "no_tests", "--filter matched no tests", []string{"matest list"}, false)
     }
     ok := s.failed == 0 && s.errored == 0
+    cov_doc := ""
+    cov_fail := false
+    if cov {
+        cov_doc, cov_fail = coverage_report(c, cov_dir, cov_run, flag_val(a, "--coverage-dir"))
+    }
     r := Result{ok, "0.1", "matest", "r_" + substr(sha256(str(t0) + str(seed)), 0, 12), seed, ex, s, frs, tests}
     doc := fix(json(r))
+    if cov_doc != "" { doc = substr(doc, 0, len(doc) - 1) + ",\"coverage\":" + cov_doc + "}" }
     save_last(doc)
     if stream { println(stream_ev("result", doc)) } else { println(doc) }
     if has_flag(a, "--human") {
@@ -344,6 +405,7 @@ func cmd_run(a) {
     }
     eprintln("matest: " + str(s.passed) + " passed, " + str(s.failed) + " failed, " + str(s.errored) + " errored, " + str(s.skipped) + " skipped in " + str(s.ms) + " ms")
     if !ok { exit(90) }
+    if cov_fail { exit(93) }
 }
 
 // clean removes matest's scratch and cache. LITERAL paths only, by design.

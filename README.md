@@ -78,7 +78,7 @@ module graph per test file. Checked on a private Vue 3 + TypeScript app (vitest 
 Coverage goes through vitest's own provider (`@vitest/coverage-v8`): coverage-final.json, lcov.info and the summary
 are byte-identical to vitest's (`conformance/vitest-coverage.sh`), including `reportOnFailure`. Snapshots go
 through `@vitest/snapshot`: `.snap` files and inline snapshots byte-identical to vitest's
-(`conformance/vitest-snapshot.sh`). Not yet: browser mode, workspaces.
+(`conformance/vitest-snapshot.sh`). Workspaces (`test.projects`) run each file with its own project's environment, setup files and server (`conformance/vitest-projects.sh`). Not yet: browser mode.
 
 ## Faster than jest and vitest on project-shaped code
 

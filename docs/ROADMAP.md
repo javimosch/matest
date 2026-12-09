@@ -178,7 +178,7 @@ through a source-mapped stack. Verified: byte-identical reports and .snap/inline
 fixtures; editour-style app still identical per test (69 files). Benchmark re-measured: 7.4× faster than vitest 4.1.
 
 ## Still open
-- vitest: browser mode, workspaces/projects.
+- vitest: browser mode. (Workspaces/`test.projects` done after v0.16.0: files come from vitest's own project globbing, each runs with its project's server, environment and setupFiles.)
 - jest drop-in: `jest.mock` in native ESM test files (jest's own support is experimental:
   `jest.unstable_mockModule` under --experimental-vm-modules). Deliberately not chased until a project needs it.
 - `update` (cli-update-spec): needs a public `/version` endpoint serving `{version, download, sha256}`;

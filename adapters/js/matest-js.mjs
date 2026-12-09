@@ -11179,9 +11179,27 @@ async function vitestInit() {
   for (const base of [vreq, L.req]) { try { traceMapping = await import(pathToFileURL(base.resolve('@jridgewell/trace-mapping')).href); break; } catch {} }
   if (!traceMapping) { try { traceMapping = await import(pathToFileURL(createRequire(L.req.resolve('vite/package.json')).resolve('@jridgewell/trace-mapping')).href); } catch {} }
   if (traceMapping && !traceMapping.TraceMap && traceMapping.default) traceMapping = traceMapping.default;   // CommonJS build
-  VT = { root, server, vctx, vitestEntries, snapEntry, snapEnvEntry, traceMapping, test: t, env, cfg: { testTimeout: t.testTimeout || 5000, hookTimeout: t.hookTimeout || 10000, clearMocks: !!t.clearMocks, resetMocks: !!t.mockReset, restoreMocks: !!t.restoreMocks, unstubGlobals: !!t.unstubGlobals, unstubEnvs: !!t.unstubEnvs } };
+  VT = { loadEnv: L.vite.loadEnv, root, server, vctx, vitestEntries, snapEntry, snapEnvEntry, traceMapping, test: t, env, cfg: { testTimeout: t.testTimeout || 5000, hookTimeout: t.hookTimeout || 10000, clearMocks: !!t.clearMocks, resetMocks: !!t.mockReset, restoreMocks: !!t.restoreMocks, unstubGlobals: !!t.unstubGlobals, unstubEnvs: !!t.unstubEnvs } };
   try { VT.envs = (await import(pathToFileURL(createRequire(L.req.resolve('vitest/package.json')).resolve('./dist/environments.js')).href)).builtinEnvironments; } catch { VT.envs = null; }
+  // workspaces (test.projects): vitest's own project list; each file runs with the server and config of the project that owns it
+  VT.projectOf = null;
+  if (vctx && vctx.projects && vctx.projects.length > 1) {
+    const specs = await vctx.globTestSpecifications();
+    VT.projectOf = new Map(specs.map((sp) => [resolve(sp.moduleId || sp.filepath), sp.project]));
+    VT.base = { server: VT.server, test: VT.test, env: VT.env, cfg: VT.cfg, root: VT.root };
+  }
   VITEST_MODE = true;
+}
+// switch VT to the project that owns file f (no-op without workspaces)
+function vtUseProject(f) {
+  if (!VT.projectOf) return;
+  const pr = VT.projectOf.get(resolve(f));
+  if (!pr) { Object.assign(VT, VT.base); return; }
+  const t = pr.config || {};
+  const root = pr.config && pr.config.root ? pr.config.root : VT.base.root;
+  const L = VT.loadEnv;
+  Object.assign(VT, { server: pr.vite, test: t, root, env: { BASE_URL: pr.vite.config.base || '/', MODE: 'test', DEV: true, PROD: false, SSR: true, ...(L ? L('test', pr.vite.config.envDir || root, pr.vite.config.envPrefix || 'VITE_') : {}) },
+    cfg: { testTimeout: t.testTimeout || 5000, hookTimeout: t.hookTimeout || 10000, clearMocks: !!t.clearMocks, resetMocks: !!t.mockReset, restoreMocks: !!t.restoreMocks, unstubGlobals: !!t.unstubGlobals, unstubEnvs: !!t.unstubEnvs } });
 }
 // the file's environment: a `@vitest-environment` docblock or comment wins over the config, as in vitest
 function vtEnvFor(f) {
@@ -11226,6 +11244,7 @@ const VT_CLIENT_STUB = Object.assign(Object.create(null), { createHotContext: VT
 const VT_PREFIX = '(async function (__vite_ssr_exports__, __vite_ssr_import_meta__, __vite_ssr_import__, __vite_ssr_dynamic_import__, __vite_ssr_exportAll__, __vite_ssr_exportName__) {"use strict";';
 async function runVitestFile(f, rel) {
   await covReset();
+  vtUseProject(resolve(f));
   const F = { viteEnv: /^(jsdom|happy-dom)$/.test(vtEnvFor(f)) ? 'client' : 'ssr', registry: new Map(), mocks: new Map(), mockCache: new Map(), pending: [], stack: [], resolveCache: new Map(), stubbedGlobals: new Map(), stubbedEnv: new Map() };
   const globalsBefore = new Map(Object.getOwnPropertyNames(globalThis).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
   const envBefore = { ...process.env };
@@ -11504,7 +11523,15 @@ if (mode === '--vitest-config') {
   try {
     const root = process.cwd();
     const L = await vitestLoad(root);
-    process.stdout.write(JSON.stringify({ ok: true, from: L.file ? relative(root, L.file) : '', files: vitestDiscover(root, L.test, L.defaults), jobs: 0, timeout_ms: L.test.testTimeout || 5000, collect_coverage: !!(L.test.coverage && L.test.coverage.enabled), unsupported: [L.test.environment && L.test.environment !== 'node' ? 'environment=' + L.test.environment : null, L.test.browser && L.test.browser.enabled ? 'browser mode' : null].filter(Boolean) }) + '\n');
+    let vfiles = null;
+    if (Array.isArray(L.test.projects) && L.test.projects.length) {
+      // workspaces: the files are what vitest's own project globbing finds
+      const vn = await import(pathToFileURL(L.req.resolve('vitest/node')).href);
+      const vc = await vn.createVitest('test', { config: L.file || false, root, watch: false, reporters: [], coverage: { enabled: false } }, { logLevel: 'silent' }, { stdout: process.stderr, stderr: process.stderr });
+      vfiles = [...new Set((await vc.globTestSpecifications()).map((sp) => relative(process.cwd(), sp.moduleId || sp.filepath)))].sort();
+      await vc.close();
+    }
+    process.stdout.write(JSON.stringify({ ok: true, from: L.file ? relative(root, L.file) : '', files: vfiles || vitestDiscover(root, L.test, L.defaults), jobs: 0, timeout_ms: L.test.testTimeout || 5000, collect_coverage: !!(L.test.coverage && L.test.coverage.enabled), unsupported: [L.test.environment && L.test.environment !== 'node' ? 'environment=' + L.test.environment : null, L.test.browser && L.test.browser.enabled ? 'browser mode' : null].filter(Boolean) }) + '\n');
   } catch (e) { process.stdout.write(JSON.stringify({ ok: false, error: 'vitest config failed to load: ' + String((e && e.message) || e) }) + '\n'); }
   process.exit(0);
 }

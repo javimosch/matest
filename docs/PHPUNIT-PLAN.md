@@ -1,6 +1,6 @@
 # phpunit drop-in — plan
 
-Status: P0 shipped (`matest phpunit`, per-test identical to PHPUnit 5.7 and 10.5); P1 measured 2.1x vs phpunit on a 1,800-test corpus (docs/BENCH.md); P2 coverage not started.
+Status: P0 shipped (`matest phpunit`, per-test identical to PHPUnit 5.7 and 10.5); P1 measured 2.1x vs phpunit on a 1,800-test corpus (docs/BENCH.md); P2 coverage shipped after v0.17.0 (PHPUnit 10.5 + pcov verified; 5.7 to 9 reports untested).
 
 ## Approach: the project's own PHPUnit runs the tests
 

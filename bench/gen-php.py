@@ -8,6 +8,7 @@ open(out + '/composer.json', 'w').write('{"require-dev":{"phpunit/phpunit":"^10.
 open(out + '/phpunit.xml', 'w').write('''<?xml version="1.0" encoding="UTF-8"?>
 <phpunit bootstrap="vendor/autoload.php" cacheResult="false">
   <testsuites><testsuite name="unit"><directory>tests</directory></testsuite></testsuites>
+  <source><include><directory>src</directory></include></source>
 </phpunit>
 ''')
 for i in range(n):
@@ -20,6 +21,7 @@ final class Service{i}
     public function total(): int {{ return array_sum($this->items); }}
     public function digest(int $rounds): string {{ $h = 'seed{i}'; for ($r = 0; $r < $rounds; $r++) $h = hash('sha256', $h . $r); return $h; }}
     public function sortDesc(array $xs): array {{ rsort($xs); return $xs; }}
+    public function neverCalled(int $x): int {{ if ($x > 0) {{ return $x * 2; }} return -$x; }}
 }}
 ''')
     open(f'{out}/tests/Service{i}Test.php', 'w').write(f'''<?php
@@ -41,4 +43,5 @@ final class Service{i}Test extends TestCase
     public function testSortDesc(array $in, array $want): void {{ $this->assertSame($want, $this->s->sortDesc($in)); }}
 }}
 ''')
+open(out + '/src/Orphan.php', 'w').write('<?php\nnamespace App;\nfinal class Orphan { public function f(int $x): int { return $x + 1; } }\n')
 print(f'{n} files, {n * 9} tests in {out}')

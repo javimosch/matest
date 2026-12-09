@@ -28,7 +28,7 @@ func has_flag(a, name) {
 func positionals(a) {
     out := []string{}
     valued := make(map[string]bool)
-    for _, k := range []string{"--filter", "--seed", "--jobs", "--timeout-ms", "--config", "--executor", "--kind", "--context", "--shard", "--shards", "--deadline-ms", "--interval-ms", "--max-runs", "--jest-config", "--coverage-dir", "--coverage-provider", "--coverage-reporter", "--vitest-config", "--phpunit-config", "--phpunit-testsuite", "--phpunit-args"} { valued[k] = true }
+    for _, k := range []string{"--filter", "--seed", "--jobs", "--timeout-ms", "--config", "--executor", "--kind", "--context", "--shard", "--shards", "--deadline-ms", "--interval-ms", "--max-runs", "--jest-config", "--coverage-dir", "--coverage-provider", "--coverage-reporter", "--vitest-config", "--phpunit-config", "--phpunit-cov", "--phpunit-testsuite", "--phpunit-args"} { valued[k] = true }
     i := 1
     while i < len(a) {
         x := a[i]
@@ -52,6 +52,24 @@ func coverage_report(c, dir, run, outd, a, failed_env) {
     write_file(rt, js_rt())
     node := env("NODE")
     if node == "" { node = "node" }
+    for _, su := range c.suites {
+        if su.lang == "phpunit" {
+            php := env("PHP")
+            if php == "" { php = "php" }
+            prt := sd + "/tmp/phpunit-coverage.php"
+            write_file(prt, phpunit_rt())
+            outs := ""
+            q := 0
+            while q < len(a) {
+                if a[q] == "--phpunit-cov" && q + 1 < len(a) { outs = outs + a[q + 1] + ";" }
+                q = q + 1
+            }
+            pc, po, pe := exec("MATEST_COVERAGE_DIR=" + sh_q(dir) + " MATEST_COV_RUN=" + sh_q(run) + " MATEST_PHPUNIT_COV_OUT=" + sh_q(outs) + " " + sh_q(php) + " " + sh_q(prt) + " --coverage-report")
+            eprint(pe)
+            if pc != 0 || !json_valid(trim(po)) { eprintln("matest: phpunit coverage report failed: " + tail_str(po, 300)); return "", true }
+            return trim(po), false
+        }
+    }
     envs := "MATEST_COVERAGE_DIR=" + sh_q(dir) + " MATEST_COV_RUN=" + sh_q(run) + " MATEST_TESTS_FAILED=" + failed_env + " "
     if has_flag(a, "--coverage-report-on-failure") { envs = envs + "MATEST_COVERAGE_REPORT_ON_FAILURE=1 " }
     if outd != "" { envs = envs + "MATEST_COVERAGE_OUT=" + sh_q(outd) + " " }
@@ -174,7 +192,7 @@ func phpunit_args(r) {
             v = substr(x, len(k) + 1, len(x))
             has_v = true
         }
-        takes := k == "--filter" || k == "--group" || k == "--exclude-group" || k == "--testsuite" || k == "-c" || k == "--configuration" || k == "--jobs" || k == "-j" || k == "--processes" || k == "-p"
+        takes := k == "--coverage-clover" || k == "--coverage-php" || k == "--coverage-html" || k == "--filter" || k == "--group" || k == "--exclude-group" || k == "--testsuite" || k == "-c" || k == "--configuration" || k == "--jobs" || k == "-j" || k == "--processes" || k == "-p"
         if takes && !has_v && i + 1 < len(r) {
             v = r[i + 1]
             i = i + 1
@@ -190,6 +208,14 @@ func phpunit_args(r) {
         } else if k == "--jobs" || k == "-j" || k == "--processes" || k == "-p" {
             o = append(o, "--jobs")
             o = append(o, v)
+        } else if k == "--coverage-clover" || k == "--coverage-php" || k == "--coverage-html" {
+            o = append(o, "--coverage")
+            o = append(o, "--phpunit-cov")
+            o = append(o, substr(k, 11, len(k)) + "=" + v)
+        } else if k == "--coverage-text" {
+            o = append(o, "--coverage")
+            o = append(o, "--phpunit-cov")
+            o = append(o, "text")
         } else if k == "--stop-on-failure" || k == "--stop-on-error" || k == "--no-coverage" || k == "--colors" || k == "--verbose" || k == "-v" || k == "--debug" || k == "--testdox" || k == "--do-not-cache-result" {
             if k == "--stop-on-failure" || k == "--stop-on-error" { pass = pass + " " + k }
         } else if has_prefix(x, "-") {
@@ -449,7 +475,7 @@ func cmd_run(a) {
         cov_run = "c" + str(now_ms())
         k := 0
         while k < len(c.suites) {
-            if c.suites[k].lang == "js" {
+            if c.suites[k].lang == "js" || c.suites[k].lang == "phpunit" {
                 if len(keys(c.suites[k].env)) == 0 { c.suites[k].env = make(map[string]string) }
                 c.suites[k].env["MATEST_COVERAGE_DIR"] = cov_dir
                 c.suites[k].env["MATEST_COV_RUN"] = cov_run

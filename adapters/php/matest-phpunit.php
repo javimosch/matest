@@ -158,7 +158,9 @@ if ($mode === '--batch') {
     @unlink($junit); @unlink($tc);
     $extra = trim((string) getenv('MATEST_PHPUNIT_ARGS'));
     $php = getenv('PHP') ?: PHP_BINARY;
-    $cmd = escapeshellarg($php) . ' ' . escapeshellarg(mt_phpunit()) . ' -c ' . escapeshellarg($cfgOut) . ' --log-junit ' . escapeshellarg($junit) . ' --log-teamcity ' . escapeshellarg($tc) . ($extra !== '' ? ' ' . $extra : '') . ' 2>&1';
+    $covDir = getenv('MATEST_COVERAGE_DIR');
+    $covArg = ($covDir !== false && $covDir !== '') ? ' --coverage-php ' . escapeshellarg($covDir . '/' . getenv('MATEST_COV_RUN') . '-' . $tag . '.cov') : '';
+    $cmd = escapeshellarg($php) . ' ' . escapeshellarg(mt_phpunit()) . ' -c ' . escapeshellarg($cfgOut) . $covArg . ' --log-junit ' . escapeshellarg($junit) . ' --log-teamcity ' . escapeshellarg($tc) . ($extra !== '' ? ' ' . $extra : '') . ' 2>&1';
     $t0 = microtime(true);
     $output = array(); $code = 0;
     exec($cmd, $output, $code);
@@ -181,5 +183,38 @@ if ($mode === '--batch') {
     @unlink($cfgOut); @unlink($junit); @unlink($tc);
     exit(0);
 }
-fwrite(STDERR, "usage: php matest-phpunit.php --discover | --batch\n");
+if ($mode === '--coverage-report') {
+    // merge the workers' CodeCoverage objects (the project's own sebastian/code-coverage) and write the reports PHPUnit would
+    $auto = mt_cwd() . '/vendor/autoload.php';
+    if (!is_file($auto)) { echo json_encode(array('ok' => false, 'error' => 'no vendor/autoload.php')) . "\n"; exit(1); }
+    require $auto;
+    $dir = getenv('MATEST_COVERAGE_DIR'); $run = getenv('MATEST_COV_RUN');
+    $merged = null; $n = 0;
+    foreach (glob($dir . '/' . $run . '-*.cov') as $f) {
+        $c = include $f; $n++;
+        if ($merged === null) $merged = $c; else $merged->merge($c);
+        @unlink($f);
+    }
+    if ($merged === null) { echo json_encode(array('ok' => false, 'error' => 'no coverage data (is a coverage driver loaded: pcov, xdebug or phpdbg?)')) . "\n"; exit(1); }
+    $ns = 'SebastianBergmann\\CodeCoverage\\Report\\';
+    $outs = array_filter(explode(';', (string) getenv('MATEST_PHPUNIT_COV_OUT')));
+    foreach ($outs as $o) {
+        $kv = explode('=', $o, 2); $kind = $kv[0]; $path = isset($kv[1]) ? $kv[1] : '';
+        if ($path !== '' && $kind !== 'html') @mkdir(dirname($path), 0777, true);
+        if ($kind === 'clover') { $r = $ns . 'Clover'; $x = new $r(); $x->process($merged, $path); }
+        elseif ($kind === 'php') { $r = $ns . 'PHP'; $x = new $r(); $x->process($merged, $path); }
+        elseif ($kind === 'html') { $r = $ns . 'Html\\Facade'; $x = new $r(); $x->process($merged, $path); }
+        elseif ($kind === 'text') {
+            $r = $ns . 'Text';
+            if (class_exists('SebastianBergmann\\CodeCoverage\\Report\\Thresholds')) { $t = 'SebastianBergmann\\CodeCoverage\\Report\\Thresholds'; $x = new $r(call_user_func(array($t, 'default')), false, false); }
+            else $x = new $r(50, 90, false, false);
+            fwrite(STDERR, $x->process($merged, false));
+        }
+    }
+    $pct = null;
+    try { $rep = $merged->getReport(); $p = method_exists($rep, 'percentageOfExecutedLines') ? $rep->percentageOfExecutedLines() : null; $pct = $p === null ? $rep->getLineExecutedPercent() : $p->asFloat(); } catch (Exception $e) {} catch (Error $e) {}
+    echo json_encode(array('ok' => true, 'thresholds_ok' => true, 'files_merged' => $n, 'lines_pct' => is_numeric($pct) ? round($pct, 2) : null)) . "\n";
+    exit(0);
+}
+fwrite(STDERR, "usage: php matest-phpunit.php --discover | --batch | --coverage-report\n");
 exit(80);

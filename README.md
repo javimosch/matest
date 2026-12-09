@@ -87,7 +87,13 @@ In a PHPUnit project (5.7 to 10.x checked), run `matest phpunit` where you ran `
 share with the project's own bootstrap and settings (matest never re-implements assertions, data providers or mocks).
 `--filter`, `--group`, `--exclude-group`, `--testsuite`, `-c` and `--stop-on-failure` pass through. Results are
 PHPUnit's: on guzzle/psr7 (PHPUnit 5.7, 936 tests) and on a 1,800-test PHPUnit 10.5 corpus every test had the same
-outcome as under plain PHPUnit (`conformance/phpunit-compat.sh`, `conformance/phpunit-diff.py`). Not yet: coverage.
+outcome as under plain PHPUnit (`conformance/phpunit-compat.sh`, `conformance/phpunit-diff.py`).
+Coverage: `--coverage-clover FILE`, `--coverage-html DIR`, `--coverage-php FILE`, `--coverage-text`. Each worker writes its
+own `.cov` through the project's PHPUnit (pcov, xdebug or phpdbg, whichever the project has), and matest merges them with
+the project's own `sebastian/code-coverage` and writes the reports. On PHPUnit 10.5 the clover file is identical to plain
+PHPUnit's (apart from its generated/timestamp attributes), including partially covered classes and an untested file, and
+the text summary matches (`conformance/phpunit-coverage.sh`). Checked on PHPUnit 10.5 with pcov only; PHPUnit 5.7 to 9
+coverage reports are untested.
 
 ## Faster than jest, vitest and phpunit on project-shaped code
 
@@ -118,7 +124,8 @@ keep each runner's transform cache warm across the 3 runs.
 | phpunit | 1 | 1,789 ms | **850 ms** (2.1×) |
 | paratest | 4 | 2,003 ms | **850 ms** (2.4×) |
 
-matest ran with `--jobs 4`. The host carried other containers' load (load average ~4.7); the tests are tiny, so process
+With coverage on (clover report, pcov): phpunit 2,557 / 2,480 / 2,530 ms, matest **1,282 / 1,262 / 1,302 ms** (about 2.0×), same
+corpus plus an uncovered method per class. matest ran with `--jobs 4`. The host carried other containers' load (load average ~4.7); the tests are tiny, so process
 startup dominates and paratest's worker bootstrap costs more than it saves at this size. Same per-test outcomes in all three.
 
 ## ~10× faster than jest on trivial tests

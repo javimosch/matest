@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>matest: one test runner for every language an agent touches</title>
-<meta name="description" content="Language-agnostic, agent-first test orchestrator written in machin. Drop-in for jest and vitest. On project-shaped corpora: 3.3× faster than jest 29.7, 7.4× faster than vitest 4.1, same test results. Experimental.">
+<meta name="description" content="Language-agnostic, agent-first test orchestrator written in machin. Drop-in for jest, vitest and phpunit. On project-shaped corpora: 3.3× faster than jest 29.7, 7.4× faster than vitest 4.1, same test results. Experimental.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta property="og:type" content="website">
-<meta property="og:title" content="matest: a drop-in for jest and vitest, 3–8× faster">
+<meta property="og:title" content="matest: a drop-in for jest, vitest and phpunit, 2–8× faster">
 <meta property="og:description" content="A language-agnostic, agent-first test runner (MFL, C, JS, PHP). Same per-test outcomes as jest and vitest on real codebases; 3.3× faster than jest and 7.4× faster than vitest on project-shaped corpora. Experimental; caveats on the page.">
 <meta property="og:url" content="https://javimosch.github.io/matest/">
 <meta property="og:image" content="https://javimosch.github.io/matest/og.png">
@@ -70,7 +70,7 @@ footer{margin:64px 0 40px;padding-top:18px;border-top:1px solid var(--line);colo
   <img src="icon.svg" alt="matest icon: three test results, two passing, one failing">
   <h1>matest</h1>
   <p class="tag">One test runner for every language an agent touches. MFL, C, JavaScript and PHP through one protocol, one JSON verdict, and a runnable repro for every failure.</p>
-  <span class="status">v0.16.0 · experimental · MIT · Linux x86-64</span>
+  <span class="status">v0.17.0 · experimental · MIT · Linux x86-64</span>
   <div class="btns">
     <a class="btn p" href="https://github.com/javimosch/matest/releases/latest">Download</a>
     <a class="btn" href="https://github.com/javimosch/matest">Source</a>
@@ -80,6 +80,7 @@ footer{margin:64px 0 40px;padding-top:18px;border-top:1px solid var(--line);colo
   <div class="claim">
     <div class="nums"><span class="big">1,130 ms</span><span class="vs">vs</span><span class="other">vitest 8,412 ms</span></div>
     <p><strong>7.4× faster than vitest 4.1, and 3.3× faster than jest 29.7 (642 ms vs 2,088 ms)</strong>, on 200-file corpora shaped like real projects (vi.mock / jest.mock, module chains, TypeScript, happy-dom), at equal parallelism (4 workers), with the same tests passing.</p>
+    <p><strong>PHP: 2.1× faster than plain phpunit and 2.4× faster than paratest</strong> (850 ms vs 1,789 ms and 2,003 ms; PHPUnit 10.5, 1,800 tests, 4 workers), with the project's own PHPUnit running the tests and the same per-test outcomes.</p>
     <p class="fine">Synthetic corpora on a shared VM, one run (median of 3); suites whose time goes into the tests themselves gain less. Method and reproduction in BENCH.md.</p>
   </div>
 </header>
@@ -129,7 +130,7 @@ matest: 3 passed, 2 failed, 1 errored, 0 skipped in 137 ms
 
 <h2>Install</h2>
 <div class="term"><span class="c"># static Linux x86-64 binary; MFL tests also need machin, C tests cc, JS tests node, PHP tests php</span>
-curl -fsSL -o matest https://github.com/javimosch/matest/releases/download/v0.16.0/matest-v0.16.0-linux-amd64
+curl -fsSL -o matest https://github.com/javimosch/matest/releases/download/v0.17.0/matest-v0.17.0-linux-amd64
 chmod +x matest && ./matest guide</div>
 
 <h2>Limits</h2>

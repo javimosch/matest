@@ -80,7 +80,16 @@ are byte-identical to vitest's (`conformance/vitest-coverage.sh`), including `re
 through `@vitest/snapshot`: `.snap` files and inline snapshots byte-identical to vitest's
 (`conformance/vitest-snapshot.sh`). Workspaces (`test.projects`) run each file with its own project's environment, setup files and server (`conformance/vitest-projects.sh`). Not yet: browser mode.
 
-## Faster than jest and vitest on project-shaped code
+## A drop-in for phpunit
+
+In a PHPUnit project (5.7 to 10.x checked), run `matest phpunit` where you ran `vendor/bin/phpunit`. matest reads
+`phpunit.xml(.dist)`, splits the test files across parallel workers, and the project's own PHPUnit runs each worker's
+share with the project's own bootstrap and settings (matest never re-implements assertions, data providers or mocks).
+`--filter`, `--group`, `--exclude-group`, `--testsuite`, `-c` and `--stop-on-failure` pass through. Results are
+PHPUnit's: on guzzle/psr7 (PHPUnit 5.7, 936 tests) and on a 1,800-test PHPUnit 10.5 corpus every test had the same
+outcome as under plain PHPUnit (`conformance/phpunit-compat.sh`, `conformance/phpunit-diff.py`). Not yet: coverage.
+
+## Faster than jest, vitest and phpunit on project-shaped code
 
 `bench/gen-real.py` generates three corpora shaped like the private codebases above (200 test files each): **node**
 (CommonJS, each file requires a chain of modules from a 300-module graph and mocks 3 with `jest.mock` factories, 20
@@ -100,6 +109,17 @@ The vite row is v0.16.0, which starts vitest's own server (re-measured the same 
 shared machine (its load went from 1.4 to 3.6 during the minute of runs); the corpora are synthetic, so
 real suites whose time goes into the tests themselves gain less. The jest-flavoured and vitest-flavoured corpora both
 keep each runner's transform cache warm across the 3 runs.
+
+**phpunit** (a pve2 throwaway container, 4 cores, PHP 8.3.6, PHPUnit 10.5, paratest 7; 2026-12-09, median of 3,
+`bench/gen-php.py`: 200 test classes, 1,800 tests with setUp/tearDown, data providers, expected exceptions, fixtures):
+
+| Runner | Workers | Median | `matest phpunit` |
+|---|---|---|---|
+| phpunit | 1 | 1,789 ms | **850 ms** (2.1×) |
+| paratest | 4 | 2,003 ms | **850 ms** (2.4×) |
+
+matest ran with `--jobs 4`. The host carried other containers' load (load average ~4.7); the tests are tiny, so process
+startup dominates and paratest's worker bootstrap costs more than it saves at this size. Same per-test outcomes in all three.
 
 ## ~10× faster than jest on trivial tests
 

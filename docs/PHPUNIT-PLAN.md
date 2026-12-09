@@ -1,6 +1,6 @@
 # phpunit drop-in — plan
 
-Status: plan only (2026-12-08). Nothing below is built yet.
+Status: P0 shipped (`matest phpunit`, per-test identical to PHPUnit 5.7 and 10.5); P1 measured 2.1x vs phpunit on a 1,800-test corpus (docs/BENCH.md); P2 coverage not started.
 
 ## Approach: the project's own PHPUnit runs the tests
 

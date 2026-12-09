@@ -134,3 +134,12 @@ not published; on them matest is verified for identical outcomes, not benchmarke
 vitest mode now starts vitest's own server. Same setup and corpus: vitest 4.1 run --maxWorkers=4 8,412 / 8,409 / 8,558 ms
 (median 8,412); matest vitest --maxWorkers=4 1,128 / 1,186 / 1,130 ms (median 1,130), 2,000 tests passed each run;
 load 0.75 → 2.84.
+
+### phpunit flavour (pve2 throwaway container, 4 cores / 8 GB-class host, 2026-12-09)
+Corpus: `bench/gen-php.py` (200 test classes, 1,800 tests: setUp/tearDown, data providers, expected exceptions, temp-file
+fixtures, ~1 ms of hashing per test), PHPUnit 10.5, PHP 8.3.6. Per-test outcomes identical to plain PHPUnit
+(`conformance/phpunit-diff.py`: 1,800 pass / 0 / 0 both sides, 200 files).
+Wall time, 3 runs each: phpunit 1,687 / 1,789 / 1,911 ms (median 1,789); paratest -p 4 1,883 / 2,003 / 2,072 ms
+(median 2,003); matest phpunit --jobs 4 889 / 785 / 850 ms (median 850) = 2.1x vs phpunit, 2.4x vs paratest.
+Caveats: the host carried other containers' load (load average ~4.7 throughout); tests are tiny, so startup dominates
+(paratest's worker bootstrap costs more than it saves at this size); no coverage run yet (P2).

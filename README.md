@@ -88,12 +88,13 @@ share with the project's own bootstrap and settings (matest never re-implements 
 `--filter`, `--group`, `--exclude-group`, `--testsuite`, `-c` and `--stop-on-failure` pass through. Results are
 PHPUnit's: on guzzle/psr7 (PHPUnit 5.7, 936 tests) and on a 1,800-test PHPUnit 10.5 corpus every test had the same
 outcome as under plain PHPUnit (`conformance/phpunit-compat.sh`, `conformance/phpunit-diff.py`).
-Coverage: `--coverage-clover FILE`, `--coverage-html DIR`, `--coverage-php FILE`, `--coverage-text`. Each worker writes its
+Coverage: `--coverage-clover FILE`, `--coverage-xml DIR`, `--coverage-cobertura FILE`, `--coverage-crap4j FILE`, `--coverage-html DIR`, `--coverage-php FILE`, `--coverage-text`. Each worker writes its
 own `.cov` through the project's PHPUnit (pcov, xdebug or phpdbg, whichever the project has), and matest merges them with
-the project's own `sebastian/code-coverage` and writes the reports. On PHPUnit 10.5 the clover file is identical to plain
-PHPUnit's (apart from its generated/timestamp attributes), including partially covered classes and an untested file, and
-the text summary matches (`conformance/phpunit-coverage.sh`). Checked on PHPUnit 10.5 with pcov only; PHPUnit 5.7 to 9
-coverage reports are untested.
+the project's own `sebastian/code-coverage` and writes the reports. On PHPUnit 9.6, 10.5 and 11.5, each with pcov and xdebug,
+the clover, cobertura, crap4j and xml reports are identical to plain PHPUnit's apart from timestamps (6 combinations,
+`conformance/phpunit-coverage-matrix.sh`), including partially covered classes and an untested file; the text summary matches
+(`conformance/phpunit-coverage.sh`). Not verified: phpdbg (PHPUnit itself crashes under phpdbg 8.3.6 here) and PHPUnit 5.7 to 8
+coverage reports; `--coverage-html` was not compared file by file.
 
 ## Faster than jest, vitest and phpunit on project-shaped code
 

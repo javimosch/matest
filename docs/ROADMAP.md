@@ -188,8 +188,9 @@ Coverage merged from per-worker `.cov` files with the project's own sebastian/co
   Chromium's layout but does not expose iframes to CDP (9/22 on the provider fixture) and vitest's provider only attaches
   via Playwright's server protocol, so a custom provider is needed too. Issue for Obscura drafted, not filed.
 - vitest: coverage across workspace projects untested.
-- phpunit: coverage verified on PHPUnit 10.5 + pcov only (xdebug/phpdbg drivers and 5.7 to 9 reports untested); `--coverage-xml`,
-  `--coverage-cobertura` and coverage thresholds not mapped; options such as `--testdox`, `--colors` are ignored with a note.
+- phpunit: coverage matrix done (9.6/10.5/11.5 x pcov/xdebug, clover/cobertura/crap4j/xml identical to plain PHPUnit). Untested: phpdbg
+  (PHPUnit itself crashes under phpdbg 8.3.6), PHPUnit 5.7 to 8 coverage reports, `--coverage-html` file-by-file. (PHPUnit has no coverage
+  threshold option, so there is nothing to map.) Options such as `--testdox`, `--colors` are ignored with a note.
 - jest drop-in: `jest.mock` in native ESM test files (jest's own support is experimental:
   `jest.unstable_mockModule` under --experimental-vm-modules). Deliberately not chased until a project needs it.
 - `update` (cli-update-spec): needs a public `/version` endpoint serving `{version, download, sha256}`;

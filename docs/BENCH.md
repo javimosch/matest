@@ -148,4 +148,4 @@ Caveats: the host carried other containers' load (load average ~4.7 throughout);
 Same corpus plus an uncovered method per class and one untested file. Clover report identical to plain PHPUnit's (apart
 from generated/timestamp), text summary identical. Wall time with `--coverage-clover`, 3 runs: phpunit 2,557 / 2,480 /
 2,530 ms (median 2,530); `matest phpunit --jobs 4` 1,282 / 1,262 / 1,302 ms (median 1,282), about 2.0x. Caveats as above
-(loaded host, tiny tests, pcov only; xdebug and phpdbg paths and PHPUnit 5.7 to 9 reports are untested).
+(loaded host, tiny tests). Later (2026-12-10) the reports were compared across PHPUnit 9.6/10.5/11.5 x pcov/xdebug: identical; timings there were not measured.

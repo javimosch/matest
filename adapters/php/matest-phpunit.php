@@ -159,7 +159,7 @@ if ($mode === '--batch') {
     $extra = trim((string) getenv('MATEST_PHPUNIT_ARGS'));
     $php = getenv('PHP') ?: PHP_BINARY;
     $covDir = getenv('MATEST_COVERAGE_DIR');
-    $covArg = ($covDir !== false && $covDir !== '') ? ' --coverage-php ' . escapeshellarg($covDir . '/' . getenv('MATEST_COV_RUN') . '-' . $tag . '.cov') : '';
+    $covArg = ($covDir !== false && $covDir !== '') ? ' --coverage-php ' . escapeshellarg($covDir . '/' . getenv('MATEST_COV_RUN') . '-' . preg_replace('~[^A-Za-z0-9._-]~', '_', $files[0]) . '.cov') : '';
     $cmd = escapeshellarg($php) . ' ' . escapeshellarg(mt_phpunit()) . ' -c ' . escapeshellarg($cfgOut) . $covArg . ' --log-junit ' . escapeshellarg($junit) . ' --log-teamcity ' . escapeshellarg($tc) . ($extra !== '' ? ' ' . $extra : '') . ' 2>&1';
     $t0 = microtime(true);
     $output = array(); $code = 0;
@@ -190,18 +190,31 @@ if ($mode === '--coverage-report') {
     require $auto;
     $dir = getenv('MATEST_COVERAGE_DIR'); $run = getenv('MATEST_COV_RUN');
     $merged = null; $n = 0;
-    foreach (glob($dir . '/' . $run . '-*.cov') as $f) {
+    $covs = glob($dir . '/' . $run . '-*.cov'); sort($covs);   // named by each batch's first file: merge in file order, as one phpunit process would
+    foreach ($covs as $f) {
         $c = include $f; $n++;
         if ($merged === null) $merged = $c; else $merged->merge($c);
         @unlink($f);
     }
     if ($merged === null) { echo json_encode(array('ok' => false, 'error' => 'no coverage data (is a coverage driver loaded: pcov, xdebug or phpdbg?)')) . "\n"; exit(1); }
+    // workers' tests arrive interleaved: restore PHPUnit's order (file order ~ class name, stable within a class)
+    try {
+        $tests = $merged->getTests(); $keys = array_keys($tests);
+        $cls = function ($k) { $p = strpos($k, '::'); return $p === false ? $k : substr($k, 0, $p); };
+        usort($keys, function ($x, $y) use ($cls) { return strcmp($cls($x), $cls($y)); });   // PHP 8 sort is stable
+        $re = array(); foreach ($keys as $k) $re[$k] = $tests[$k];
+        $merged->setTests($re);
+    } catch (Exception $e) {} catch (Error $e) {}
     $ns = 'SebastianBergmann\\CodeCoverage\\Report\\';
     $outs = array_filter(explode(';', (string) getenv('MATEST_PHPUNIT_COV_OUT')));
     foreach ($outs as $o) {
         $kv = explode('=', $o, 2); $kind = $kv[0]; $path = isset($kv[1]) ? $kv[1] : '';
         if ($path !== '' && $kind !== 'html') @mkdir(dirname($path), 0777, true);
-        if ($kind === 'clover') { $r = $ns . 'Clover'; $x = new $r(); $x->process($merged, $path); }
+        if ($kind === 'clover') {
+            $r = $ns . 'Clover'; $x = new $r();
+            $maj = class_exists('PHPUnit\\Runner\\Version') ? (int) call_user_func(array('PHPUnit\\Runner\\Version', 'id')) : 0;
+            if ($maj >= 11) $x->process($merged, $path, 'Clover Coverage'); else $x->process($merged, $path);   // PHPUnit 11 names the report
+        }
         elseif ($kind === 'php') { $r = $ns . 'PHP'; $x = new $r(); $x->process($merged, $path); }
         elseif ($kind === 'cobertura') { $r = $ns . 'Cobertura'; $x = new $r(); $x->process($merged, $path); }
         elseif ($kind === 'crap4j') { $r = $ns . 'Crap4j'; $x = new $r(); $x->process($merged, $path); }

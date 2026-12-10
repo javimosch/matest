@@ -71,3 +71,23 @@ containers; Obscura 0.2.x and Moli 1.1.x are young. **Not tested: running `@vite
 Playwright provider normally launches its own Chromium, so whether it can attach to an external CDP endpoint is the
 next question (read the provider's `connectOptions`/launch handling before building anything).
 Not covered: Servo/Browserr (a Python wrapper with its own MCP interface, not a CDP server), Kitesurf (closed source).
+
+### Ladybird (2026-12-10): parked
+Alpha released 2026-11-23 (BSD-2-Clause; GitHub now reports the repo as mostly Rust). Automation is W3C WebDriver plus the
+Firefox DevTools protocol, not CDP, so it cannot be driven by Playwright. No Linux binary was fetchable (download page lists
+none; GitHub releases carry no assets) and a source build is too heavy for the shared pve2 host. Revisit when a Linux
+binary is published; it would need a WebDriver path (vitest's webdriverio provider) rather than the CDP harness.
+
+## Can vitest's Playwright provider use an external engine? (read from @vitest/browser-playwright 4.1.4, 2026-12-10)
+- Attaching is supported only as `connectOptions.wsEndpoint`, which calls `playwright[browser].connect(wsEndpoint)`: Playwright's
+  own server protocol. The provider never calls `connectOverCDP`. Obscura/Moli/Lightpanda speak CDP, so none of them can be
+  plugged in through config. (Otherwise it launches `chromium.launch(...)` itself.)
+- It also needs more than page loading from the engine: vitest runs each test file inside an iframe on its own page
+  (`page.frame("vitest-iframe")`, `frameLocator('[data-vitest="true"]')`), plus locators, `keyboard`/`mouse`, and
+  `context.newCDPSession(page)` for CDP commands.
+- So an engine swap means a **custom provider** (vitest exposes a `BrowserProvider` interface in `vitest/node`) that does
+  `chromium.connectOverCDP(url)` instead of `launch`, and an engine that gets iframes, frame locators, input events and
+  CDP sessions right through Playwright. Not verified for any engine yet.
+- Next spike step (half a day): extend `bench/browser-spike/` with an iframe + frameLocator + keyboard/mouse + newCDPSession
+  fixture and run it against Obscura (render build) in a throwaway box. If that passes, write the thin custom provider and
+  run a real vitest browser project against Obscura; if it fails, browser mode stays on Chromium or parked.

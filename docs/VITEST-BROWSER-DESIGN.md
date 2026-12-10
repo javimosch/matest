@@ -40,3 +40,34 @@ only serves modules and relays results. matest's JS adapter runs tests in a Node
 ## Decision needed
 Go ahead with option 1? It is a few days' work (detection, one-instance-per-project runner, result mapping, fixture
 and conformance check) and the benchmark claim stays unchanged, since browser files are not faster.
+
+## Spike: which browser engine? (pve2 throwaway box, 4 cores, glibc 2.39, 2026-12-10)
+`bench/browser-spike/` (harness + a 31-probe layout/CSS fixture). Every engine driven through Playwright over CDP; Chromium =
+Playwright's headless shell as the baseline and the oracle for the probes. Median of 3 runs, one small page on loopback.
+
+| Engine | Cold start | Page load | DOM workload* | RSS | Probes equal to Chromium |
+|---|---|---|---|---|---|
+| Chromium headless shell | 66 ms | 33 ms | **24 ms** | 276 MB | 31/31 |
+| Obscura 0.2.8 (Rust, render build) | **14 ms** | 18 ms | 287 ms | 135 MB | **31/31** |
+| Obscura 0.2.8 (no-render build) | 25 ms | 18 ms | 271 ms | 127 MB | 14/31 |
+| Moli 1.1.31 (Rust) | 22 ms | 23 ms | 936 ms | 172 MB | 18/31 |
+| Lightpanda 1.0.7 (Zig, AGPL-3.0) | 22 ms | **6 ms** | 47 ms | **86 MB** | 18/31 |
+
+*3,000 iterations of: create a component subtree, attach a listener, click, assert, remove (in-page JS).
+
+Reading it:
+- Only **Obscura's render build** matched Chromium on every probe (flexbox and grid geometry, computed styles incl. `var()` and `rem`,
+  media queries, focus, scrollIntoView, pseudo-element content, transforms). Moli, the no-render build and Lightpanda do not
+  compute layout/CSS faithfully (flex items collapse to 100x20, `getComputedStyle` ignores author CSS), so they are
+  happy-dom-class, not browser mode.
+- Speed is mixed: Obscura starts 4.7x faster than Chromium with half the memory, but its in-page DOM workload is ~12x
+  slower than Chromium's V8+Blink, and DOM-heavy component tests are what a vitest browser project runs. Whether the
+  start-up saving wins depends on how many files share one browser (one instance serves many pages).
+- Obscura refuses loopback by default (SSRF guard); vitest's server is on localhost, so it must run with `--allow-private-network`.
+- Moli was clearly the slowest on the workload (936 ms).
+
+Caveats: one fixture, my own probes (31 checks, not a conformance suite); tiny page, 4 cores shared with other
+containers; Obscura 0.2.x and Moli 1.1.x are young. **Not tested: running `@vitest/browser` itself** against Obscura. The
+Playwright provider normally launches its own Chromium, so whether it can attach to an external CDP endpoint is the
+next question (read the provider's `connectOptions`/launch handling before building anything).
+Not covered: Servo/Browserr (a Python wrapper with its own MCP interface, not a CDP server), Kitesurf (closed source).

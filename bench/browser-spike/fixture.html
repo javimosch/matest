@@ -1,0 +1,28 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>probe</title>
+<style>
+:root { --c: rgb(10, 120, 200); font-size: 16px; }
+body { margin: 0; font-family: sans-serif; }
+#box { display: flex; width: 600px; height: 100px; gap: 10px; background: #eee; }
+#f1 { flex: 1; color: rgb(200, 10, 10); }
+#f2 { flex: 2; background: var(--c); }
+#f3 { flex: 0 0 50px; }
+#grid { display: grid; grid-template-columns: 100px 1fr 2fr; gap: 5px; width: 500px; }
+#g4 { grid-column: 2 / 4; height: 30px; }
+#abs { position: absolute; left: 20px; top: 300px; width: 40px; height: 40px; }
+#rem { font-size: 1.5rem; }
+#wrap { width: 60px; word-break: break-all; }
+#hid { visibility: hidden; width: 30px; height: 30px; }
+#none { display: none; }
+#tr { transform: translate(10px, 5px); width: 20px; height: 20px; }
+#pseudo::before { content: "pre"; }
+#far { margin-top: 2000px; }
+</style></head>
+<body>
+<div id="box"><div id="f1">a</div><div id="f2">b</div><div id="f3">c</div></div>
+<div id="grid"><div>1</div><div>2</div><div>3</div><div id="g4">4</div></div>
+<div id="abs"></div><div id="rem">rem</div>
+<input id="inp"><p id="wrap">wordwordwordwordword</p>
+<div id="hid"></div><div id="none"></div><div id="tr"></div><div id="pseudo"></div>
+<div id="far">far</div>
+</body></html>

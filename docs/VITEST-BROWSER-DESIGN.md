@@ -1,6 +1,11 @@
 # vitest browser mode — scoping (design only, nothing built)
 
-Status: 2026-12-09. Not started; this decides what "supported" would mean.
+Status: 2026-12-10. **Parked by the owner**: no browser mode until a Rust or machin (MFL) browser can run it at an
+acceptable speed (Playwright/Chromium is too slow for matest's speed claim). Not started.
+
+First thing to evaluate when resumed: Obscura (Rust, V8, CDP, Playwright-compatible per its README; claims ~30 MB and
+~85 ms page load, unverified). Needs glibc >= 2.38, so try it in a throwaway pve2 box. Open question: does it do real
+layout and CSS? If not, it only replaces happy-dom and is not browser mode. Also seen: OxiBrowser (pure Rust, boa JS).
 
 ## What it is
 `test.browser.enabled` (or a project with `browser: { enabled, provider, instances }`) runs test files inside a real

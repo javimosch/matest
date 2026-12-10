@@ -149,3 +149,25 @@ Same corpus plus an uncovered method per class and one untested file. Clover rep
 from generated/timestamp), text summary identical. Wall time with `--coverage-clover`, 3 runs: phpunit 2,557 / 2,480 /
 2,530 ms (median 2,530); `matest phpunit --jobs 4` 1,282 / 1,262 / 1,302 ms (median 1,282), about 2.0x. Caveats as above
 (loaded host, tiny tests). Later (2026-12-10) the reports were compared across PHPUnit 9.6/10.5/11.5 x pcov/xdebug: identical; timings there were not measured.
+
+## A real project suite (vitest), 2026-12-10
+
+One unit-test suite from a private Vue 3 / TypeScript application (69 test files, 1,122 tests; the project is not named),
+run in a throwaway container on a quiet host (6 cores, Node 22, vitest 4.1.4), `vitest run unit` against `matest vitest unit`,
+three runs each, no tuning on either side.
+
+| | run 1 | run 2 | run 3 | median |
+|---|---|---|---|---|
+| vitest | 9,519 ms | 9,135 ms | 9,536 ms | **9,519 ms** |
+| matest | 3,464 ms | 3,606 ms | 5,849 ms | **3,606 ms** |
+
+About **2.6× faster** end to end. Both report 1,120 passed and 2 failed, the same two tests (failures that exist in the project).
+
+Caveats: one suite, one flavour; the third matest run was slower (shared-host noise, no explanation beyond that), so the median
+is the figure to quote. Outcomes were compared by count and failing test names, not by a full per-test diff. On the author's
+loaded laptop vitest alone reported 4 failures for the same suite, so timing-sensitive tests flake under load. The ratio is lower
+than the 7.4× on the synthetic corpora, which is the expected direction: real tests do real work, and per-file startup is a smaller
+share of the total.
+
+Not benchmarked: jest (the one candidate project has no lockfile and no installable dependencies here) and phpunit (the candidate
+suites hard-code absolute paths from another machine in their bootstrap, so they do not run unmodified).

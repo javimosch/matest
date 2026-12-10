@@ -110,6 +110,9 @@ under both runners (4,000 / 2,000 / 2,000). rbm4 (a shared 10-core VM), node 22.
 | node | in band | 4,847 ms | **1,355 ms** | 3.6× |
 | web (babel-jest + jsdom) | 4 | 2,578 ms | **1,332 ms** | 1.9× |
 | vite (vitest: TS, `vi.mock`, happy-dom) | 4 | 8,412 ms | **1,130 ms** | 7.4× |
+| **a real project** (private Vue 3 + TS app, 69 files, 1,122 tests, vitest 4.1) | default | 9,519 ms | **3,606 ms** | 2.6× |
+
+The real-project row is one private suite on a quiet throwaway container (median of 3, 2026-12-10): both runners report 1,120 passed and the same 2 failing tests; real tests do real work, so the ratio is lower than on the synthetic corpora. Details in [docs/BENCH.md](docs/BENCH.md).
 
 Reproduce: `bench/setup-real.sh DIR` (pinned tools), `bench/gen-real.py 200 DIR/js`, `MATEST=./matest bench/bench-real.py DIR`.
 The vite row is v0.16.0, which starts vitest's own server (re-measured the same way; v0.15.0 was 998 ms). One run on a

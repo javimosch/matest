@@ -81,6 +81,7 @@ footer{margin:64px 0 40px;padding-top:18px;border-top:1px solid var(--line);colo
     <div class="nums"><span class="big">1,130 ms</span><span class="vs">vs</span><span class="other">vitest 8,412 ms</span></div>
     <p><strong>7.4× faster than vitest 4.1, and 3.3× faster than jest 29.7 (642 ms vs 2,088 ms)</strong>, on 200-file corpora shaped like real projects (vi.mock / jest.mock, module chains, TypeScript, happy-dom), at equal parallelism (4 workers), with the same tests passing.</p>
     <p><strong>PHP: 2.1× faster than plain phpunit and 2.4× faster than paratest</strong> (850 ms vs 1,789 ms and 2,003 ms; PHPUnit 10.5, 1,800 tests, 4 workers), with the project's own PHPUnit running the tests and the same per-test outcomes.</p>
+    <p><strong>On a real project suite: 2.6× faster than vitest</strong> (3,606 ms vs 9,519 ms; a private Vue 3 + TypeScript app, 1,122 tests, median of 3), the same 1,120 passed and the same 2 failing tests under both. Lower than the synthetic ratio: real tests do real work.</p>
     <p class="fine">Synthetic corpora on a shared VM, one run (median of 3); suites whose time goes into the tests themselves gain less. Method and reproduction in BENCH.md.</p>
   </div>
 </header>

@@ -187,7 +187,7 @@ Coverage merged from per-worker `.cov` files with the project's own sebastian/co
 - vitest: **browser mode, parked** (docs/VITEST-BROWSER-DESIGN.md): needs a Rust/MFL engine; Obscura (render build) matches
   Chromium's layout but does not expose iframes to CDP (9/22 on the provider fixture) and vitest's provider only attaches
   via Playwright's server protocol, so a custom provider is needed too. Issue for Obscura drafted, not filed.
-- vitest: coverage across workspace projects untested.
+- vitest: workspace coverage verified (v8 provider, `conformance/vitest-projects-cov.sh`); istanbul provider with workspaces untested.
 - phpunit: coverage matrix done (9.6/10.5/11.5 x pcov/xdebug, clover/cobertura/crap4j/xml identical to plain PHPUnit). Untested: phpdbg
   (PHPUnit itself crashes under phpdbg 8.3.6), PHPUnit 5.7 to 8 coverage reports, `--coverage-html` file-by-file. (PHPUnit has no coverage
   threshold option, so there is nothing to map.) Options such as `--testdox`, `--colors` are ignored with a note.

@@ -177,14 +177,26 @@ header, ` > ` keys, thrown values snapshotted as `[Error: …]`, `stripSnapshotI
 through a source-mapped stack. Verified: byte-identical reports and .snap/inline files against vitest 4.1.4 on
 fixtures; editour-style app still identical per test (69 files). Benchmark re-measured: 7.4× faster than vitest 4.1.
 
+## M16 — phpunit drop-in, vitest workspaces — **v0.17.0**, phpunit coverage — **v0.18.0**
+`matest phpunit`: the project's own PHPUnit (5.7 to 10.x checked) runs the files in parallel workers; per-test outcomes
+equal plain PHPUnit (psr7 on 5.7, a 1,800-test corpus on 10.5); 2.1x vs phpunit and 2.4x vs paratest (docs/BENCH.md).
+Coverage merged from per-worker `.cov` files with the project's own sebastian/code-coverage: clover identical to PHPUnit's
+(10.5, pcov). vitest `test.projects`. `matest guide` lists jest/vitest/phpunit.
+
 ## Still open
-- vitest: browser mode. (Workspaces/`test.projects` done after v0.16.0: files come from vitest's own project globbing, each runs with its project's server, environment and setupFiles.)
+- vitest: **browser mode, parked** (docs/VITEST-BROWSER-DESIGN.md): needs a Rust/MFL engine; Obscura (render build) matches
+  Chromium's layout but does not expose iframes to CDP (9/22 on the provider fixture) and vitest's provider only attaches
+  via Playwright's server protocol, so a custom provider is needed too. Issue for Obscura drafted, not filed.
+- vitest: coverage across workspace projects untested.
+- phpunit: coverage verified on PHPUnit 10.5 + pcov only (xdebug/phpdbg drivers and 5.7 to 9 reports untested); `--coverage-xml`,
+  `--coverage-cobertura` and coverage thresholds not mapped; options such as `--testdox`, `--colors` are ignored with a note.
 - jest drop-in: `jest.mock` in native ESM test files (jest's own support is experimental:
   `jest.unstable_mockModule` under --experimental-vm-modules). Deliberately not chased until a project needs it.
 - `update` (cli-update-spec): needs a public `/version` endpoint serving `{version, download, sha256}`;
   GitHub releases alone do not provide that shape. `telemetry`: needs a collector URL. Both need a hosting decision.
-- JS: snapshots, `.only`, module mocks. PHP: mocks, per-test timeouts.
+- Plain JS adapter (no jest/vitest config): snapshots, `.only`, module mocks. Plain PHP adapter: mocks, per-test timeouts.
 - colony: repo sync to nodes (today: shared path), multi-node run on real hardware.
+- Benchmarks are synthetic corpora on shared hosts; a run on a real project suite per flavour would make the claims firmer.
 
 ## Later
 spore runtime class for kernel-level tests; dependency-aware cache (needs

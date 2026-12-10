@@ -3,14 +3,17 @@
 exceptions, temp-file fixtures and some CPU work per test. usage: gen-php.py OUTDIR [files=200]"""
 import os, sys
 out = sys.argv[1]; n = int(sys.argv[2]) if len(sys.argv) > 2 else 200
+ver = sys.argv[3] if len(sys.argv) > 3 else '10.5'   # PHPUnit constraint: 9.6, 10.5, 11.5 (annotations work on all three)
+major = int(ver.split('.')[0])
 os.makedirs(out + '/src', exist_ok=True); os.makedirs(out + '/tests', exist_ok=True)
-open(out + '/composer.json', 'w').write('{"require-dev":{"phpunit/phpunit":"^10.5","brianium/paratest":"^7"},"autoload":{"psr-4":{"App\\\\":"src/"}}}\n')
+pt = ',"brianium/paratest":"^7"' if major >= 10 else ''
+open(out + '/composer.json', 'w').write('{"require-dev":{"phpunit/phpunit":"^%s"' % ver + pt + '},"autoload":{"psr-4":{"App\\\\":"src/"}}}\n')
 open(out + '/phpunit.xml', 'w').write('''<?xml version="1.0" encoding="UTF-8"?>
 <phpunit bootstrap="vendor/autoload.php" cacheResult="false">
   <testsuites><testsuite name="unit"><directory>tests</directory></testsuite></testsuites>
-  <source><include><directory>src</directory></include></source>
+  %s
 </phpunit>
-''')
+''' % ('<source><include><directory>src</directory></include></source>' if major >= 10 else '<coverage processUncoveredFiles="true"><include><directory suffix=".php">src</directory></include></coverage>'))
 for i in range(n):
     open(f'{out}/src/Service{i}.php', 'w').write(f'''<?php
 namespace App;
@@ -27,7 +30,6 @@ final class Service{i}
     open(f'{out}/tests/Service{i}Test.php', 'w').write(f'''<?php
 use App\\Service{i};
 use PHPUnit\\Framework\\TestCase;
-use PHPUnit\\Framework\\Attributes\\DataProvider;
 final class Service{i}Test extends TestCase
 {{
     private Service{i} $s;
@@ -39,7 +41,7 @@ final class Service{i}Test extends TestCase
     public function testDigestIsStable(): void {{ $this->assertSame($this->s->digest(4000), (new Service{i}())->digest(4000)); }}
     public function testFixtureRoundTrip(): void {{ file_put_contents($this->tmp, json_encode(['n' => {i}])); $this->assertSame({i}, json_decode(file_get_contents($this->tmp), true)['n']); }}
     public static function lists(): array {{ return ['empty' => [[], []], 'one' => [[1], [1]], 'many' => [[3, 1, 2], [3, 2, 1]], 'dupes' => [[2, 2, 1], [2, 2, 1]], 'neg' => [[-1, 5, 0], [5, 0, -1]]]; }}
-    #[DataProvider('lists')]
+    /** @dataProvider lists */
     public function testSortDesc(array $in, array $want): void {{ $this->assertSame($want, $this->s->sortDesc($in)); }}
 }}
 ''')

@@ -192,7 +192,7 @@ func phpunit_args(r) {
             v = substr(x, len(k) + 1, len(x))
             has_v = true
         }
-        takes := k == "--coverage-clover" || k == "--coverage-php" || k == "--coverage-html" || k == "--filter" || k == "--group" || k == "--exclude-group" || k == "--testsuite" || k == "-c" || k == "--configuration" || k == "--jobs" || k == "-j" || k == "--processes" || k == "-p"
+        takes := k == "--coverage-clover" || k == "--coverage-php" || k == "--coverage-html" || k == "--coverage-xml" || k == "--coverage-cobertura" || k == "--coverage-crap4j" || k == "--filter" || k == "--group" || k == "--exclude-group" || k == "--testsuite" || k == "-c" || k == "--configuration" || k == "--jobs" || k == "-j" || k == "--processes" || k == "-p"
         if takes && !has_v && i + 1 < len(r) {
             v = r[i + 1]
             i = i + 1
@@ -208,7 +208,7 @@ func phpunit_args(r) {
         } else if k == "--jobs" || k == "-j" || k == "--processes" || k == "-p" {
             o = append(o, "--jobs")
             o = append(o, v)
-        } else if k == "--coverage-clover" || k == "--coverage-php" || k == "--coverage-html" {
+        } else if k == "--coverage-clover" || k == "--coverage-php" || k == "--coverage-html" || k == "--coverage-xml" || k == "--coverage-cobertura" || k == "--coverage-crap4j" {
             o = append(o, "--coverage")
             o = append(o, "--phpunit-cov")
             o = append(o, substr(k, 11, len(k)) + "=" + v)

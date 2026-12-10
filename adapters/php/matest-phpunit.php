@@ -203,6 +203,12 @@ if ($mode === '--coverage-report') {
         if ($path !== '' && $kind !== 'html') @mkdir(dirname($path), 0777, true);
         if ($kind === 'clover') { $r = $ns . 'Clover'; $x = new $r(); $x->process($merged, $path); }
         elseif ($kind === 'php') { $r = $ns . 'PHP'; $x = new $r(); $x->process($merged, $path); }
+        elseif ($kind === 'cobertura') { $r = $ns . 'Cobertura'; $x = new $r(); $x->process($merged, $path); }
+        elseif ($kind === 'crap4j') { $r = $ns . 'Crap4j'; $x = new $r(); $x->process($merged, $path); }
+        elseif ($kind === 'xml') {
+            $r = $ns . 'Xml\\Facade'; $ver = class_exists('PHPUnit\\Runner\\Version') ? call_user_func(array('PHPUnit\\Runner\\Version', 'id')) : '';
+            $x = new $r($ver); $x->process($merged, $path);
+        }
         elseif ($kind === 'html') { $r = $ns . 'Html\\Facade'; $x = new $r(); $x->process($merged, $path); }
         elseif ($kind === 'text') {
             $r = $ns . 'Text';

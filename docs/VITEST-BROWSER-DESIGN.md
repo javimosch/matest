@@ -91,3 +91,18 @@ binary is published; it would need a WebDriver path (vitest's webdriverio provid
 - Next spike step (half a day): extend `bench/browser-spike/` with an iframe + frameLocator + keyboard/mouse + newCDPSession
   fixture and run it against Obscura (render build) in a throwaway box. If that passes, write the thin custom provider and
   run a real vitest browser project against Obscura; if it fails, browser mode stays on Chromium or parked.
+
+## Iframe/provider fixture on Obscura (pve2 throwaway box, 2026-12-10): **fails the central requirement**
+`bench/browser-spike/iframe-probe.mjs`: the test page in an iframe, driven as vitest's Playwright provider does it
+(`page.frame`, `frameLocator`, locators, keyboard, mouse, `newCDPSession`, `postMessage`, screenshot, reload, second page).
+Chromium 22/22 (two apparent failures were an off-by-one in my fixture's click count, not engine behaviour).
+**Obscura 0.2.8 render build: 9/22; no-render build: 8/22.**
+- `page.frame("vitest-iframe")` returns null and `page.frames()` lists only the main frame. Diagnosis
+  (`iframe-diag.mjs`): the iframe's document does load (`contentDocument` has the content, `contentWindow` exists, the
+  element is laid out) but Obscura does not report it as a child frame to CDP clients (no frame-tree entry / execution
+  context for it), so Playwright cannot address it. Everything that goes through `frameLocator` then fails: click, fill,
+  check, hover, dblclick, keyboard input into the frame, and `postMessage` inner->parent.
+- Passed: main-frame evaluate, getByText/getByPlaceholder, selectOption, `newCDPSession` + `Runtime.evaluate`, reload,
+  second page. The no-render build also fails `page.screenshot`.
+- Conclusion: vitest's browser provider cannot run on Obscura as it is, whatever custom provider we write, because tests run
+  inside that iframe. Unblocking it means Obscura exposing iframes as CDP frames (upstream issue/PR), then re-running this probe.

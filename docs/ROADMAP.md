@@ -177,7 +177,7 @@ header, ` > ` keys, thrown values snapshotted as `[Error: …]`, `stripSnapshotI
 through a source-mapped stack. Verified: byte-identical reports and .snap/inline files against vitest 4.1.4 on
 fixtures; editour-style app still identical per test (69 files). Benchmark re-measured: 7.4× faster than vitest 4.1.
 
-## M16 — phpunit drop-in, vitest workspaces — **v0.17.0**, phpunit coverage — **v0.18.0**
+## M16 — phpunit drop-in, vitest workspaces — **v0.17.0**, phpunit coverage — **v0.18.0**, coverage matrix and report flags — **v0.19.0**
 `matest phpunit`: the project's own PHPUnit (5.7 to 10.x checked) runs the files in parallel workers; per-test outcomes
 equal plain PHPUnit (psr7 on 5.7, a 1,800-test corpus on 10.5); 2.1x vs phpunit and 2.4x vs paratest (docs/BENCH.md).
 Coverage merged from per-worker `.cov` files with the project's own sebastian/code-coverage: clover identical to PHPUnit's
